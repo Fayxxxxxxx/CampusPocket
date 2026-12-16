@@ -6,6 +6,7 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 ![Version](https://img.shields.io/badge/version-5.0.4--local-blue)
 ![GitHub](https://img.shields.io/badge/GitHub-Fayxxxxxxx%2FCampusPocket-181717?logo=github)
+![verify](https://github.com/Fayxxxxxxx/CampusPocket/actions/workflows/verify.yml/badge.svg)
 
 - 仓库：<https://github.com/Fayxxxxxxx/CampusPocket>
 - 下载：<https://github.com/Fayxxxxxxx/CampusPocket/releases>
