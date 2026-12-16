@@ -1,0 +1,25 @@
+# 本地密钥（绝对不要提交）
+private-provider.properties
+*.jks
+*.keystore
+*.p12
+local.properties
+
+# 构建产物
+out/
+build/
+.gradle/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# 临时文件
+*.log
+*.tmp
