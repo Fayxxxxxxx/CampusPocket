@@ -1241,7 +1241,8 @@ final class USpeakingTraining implements TrainingAudio.Listener {
             trace("step2_unresolved", "unresolved=" + cards.unresolved(viewport)
                     + "|loading=" + page.state.loading + "|count=" + traversal.count(cards.expected)
                     + "|expected=" + cards.expected + "|sentences=" + cards.sentences.size()
-                    + "|view=" + viewport.top + "-" + viewport.bottom + "|" + cards.unresolvedDetail(viewport));
+                    + "|view=" + viewport.top + "-" + viewport.bottom + "|" + cards.unresolvedDetail(viewport)
+                    + cards.rowsDetail());
             rescanCards();
             return;
         }

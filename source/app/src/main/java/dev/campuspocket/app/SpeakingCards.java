@@ -46,6 +46,18 @@ final class SpeakingCards {
         return sb.toString();
     }
 
+    /** 诊断：列出当前识别出的句子行（文本/边界/动作 id/父节点），用于排查错误归属。 */
+    String rowsDetail() {
+        StringBuilder sb = new StringBuilder();
+        for (PageModel.Line row : sentences) {
+            sb.append("|row=").append(row.text.replace('\n', ' ')).append('@')
+                    .append(row.bounds == null ? "null" : row.bounds.left + "," + row.bounds.top + ","
+                            + row.bounds.right + "," + row.bounds.bottom)
+                    .append("|id=").append(row.id).append("|par=").append(row.parent);
+        }
+        return sb.toString();
+    }
+
     Step2Traversal.Boundary staticEdge(List<PageModel.Line> lines, PageModel.Bounds view, int direction) {
         if (sentences.isEmpty() || unresolved(view)) return Step2Traversal.Boundary.UNKNOWN;
         int first = sentences.get(0).bounds.top, last = sentences.get(sentences.size()-1).bounds.bottom;
@@ -99,8 +111,11 @@ final class SpeakingCards {
                     && Math.abs(item.bounds.y() - line.bounds.y()) <= 2)) {
                 result.sentences.add(line);
             } else if (line.text.matches("[,.!?;:'’‘“”\"\\-\\s]*[A-Za-z][A-Za-z .,!?'’‘“”\"\\-]{0,40}")
-                    && !label.matches("^(?:step(?:\\s*\\d+)?|next(?: step| question)?|submit(?: answer)?|record"
+                    // 句子里被字色/斜体拆出来的片段可能恰好是 "Back" 这种界面词；
+                    // 只有它确实是独立按钮（没有同一卡片的相邻文本片段）时才过滤。
+                    && (!label.matches("^(?:step(?:\\s*\\d+)?|next(?: step| question)?|submit(?: answer)?|record"
                             + "|play(?: audio)?|pause|replay|example(?: study)?|model learning|ok|vip|back|cancel|stop)$")
+                        || hasSentenceSibling(line, lines))
                     && !ReadAloudPage.followDirection(line.text)
                     && result.sentences.stream().noneMatch(
                     item -> item.text.equals(line.text) && Math.abs(item.bounds.x() - line.bounds.x()) <= 2
@@ -250,6 +265,24 @@ final class SpeakingCards {
             return b.left >= a.right - h / 5 && b.left <= a.right + h;
         return b.top >= a.bottom - h / 6 && b.top <= a.bottom + h / 2
                 && Math.abs(b.left - first.bounds.left) <= h;
+    }
+
+    /** 该节点是否与同一点击区域/父节点的其他文本片段相邻（说明它是句子的一部分而不是独立按钮）。 */
+    private static boolean hasSentenceSibling(PageModel.Line line, List<PageModel.Line> lines) {
+        if (line.id <= 0 || line.parent < 0 || line.bounds == null) return false;
+        for (PageModel.Line other : lines) {
+            if (other == line || other.edit || other.bounds == null) continue;
+            String text = other.text == null ? "" : other.text.trim();
+            if (text.isEmpty() || text.equals(line.text.trim())) continue;
+            if (other.id != line.id || other.parent != line.parent || other.enabled != line.enabled) continue;
+            int h = Math.min(line.bounds.bottom - line.bounds.top, other.bounds.bottom - other.bounds.top);
+            if (h <= 0) return true;
+            if (other.bounds.top <= line.bounds.bottom + h / 2
+                    && other.bounds.bottom >= line.bounds.top - h / 2
+                    && Math.abs(other.bounds.left - line.bounds.left) <= Math.max(h * 3,
+                    line.bounds.right - line.bounds.left)) return true;
+        }
+        return false;
     }
 
     static boolean redoControl(String text) {

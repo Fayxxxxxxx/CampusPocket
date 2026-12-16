@@ -18,6 +18,10 @@ final class Step2RoutingCheck {
         return new PageModel.Line(id,s,true,false,false,false,false,true,
                 new PageModel.Bounds(left,top,right,top+35),40,true);
     }
+    private static PageModel.Line frag(int id,int parent,String s,int left,int top,int right,int bottom) {
+        return new PageModel.Line(id,s,true,false,false,false,false,true,
+                new PageModel.Bounds(left,top,right,bottom),parent);
+    }
     private static void check(boolean passed,String label) {
         if(!passed) throw new AssertionError(label);
     }
@@ -66,6 +70,12 @@ final class Step2RoutingCheck {
         check(TrainingPage.hintCandidates("Some other sentence.","correcting errors").isEmpty(),"找不到原句时不得造句");
         check(TrainingPage.hintCandidates("Teachers correcting errors now.\nAnother correcting errors line.",
                 "correcting errors").size()==2,"多句匹配留给模型选择");
-        System.out.println("PASS Step2RoutingCheck (17 checks)");
+        List<PageModel.Line> backLine=new ArrayList<>(Arrays.asList(row(5,"范例学习"),row(50,"跟读以下句子。"),
+                frag(7,9,"Back",120,497,234,562),frag(7,9,"at school, our club held a",243,497,828,562),
+                frag(7,9,"hanfu",825,497,975,562),frag(7,9,"fashion",120,572,292,637),frag(7,9,"show.",299,572,435,637)));
+        SpeakingCards backCards=SpeakingCards.read(backLine);
+        check(backCards.sentences.size()==1&&backCards.sentences.get(0).text.equals(
+                "Back at school, our club held a hanfu fashion show."),"句首 Back 是句子片段时不能被当界面按钮过滤");
+        System.out.println("PASS Step2RoutingCheck (18 checks)");
     }
 }
