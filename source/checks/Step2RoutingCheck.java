@@ -76,6 +76,11 @@ final class Step2RoutingCheck {
         SpeakingCards backCards=SpeakingCards.read(backLine);
         check(backCards.sentences.size()==1&&backCards.sentences.get(0).text.equals(
                 "Back at school, our club held a hanfu fashion show."),"句首 Back 是句子片段时不能被当界面按钮过滤");
-        System.out.println("PASS Step2RoutingCheck (18 checks)");
+        PageModel.Bounds view=new PageModel.Bounds(0,40,900,800);
+        check(!Step2Traversal.fullyVisible(frag(7,9,"Also, putting on hanfu is like stepping",120,730,900,798),view),
+                "视口底边截断的半句不算完整可见");
+        check(Step2Traversal.fullyVisible(frag(7,9,"Also, putting on hanfu is like stepping into a new world.",120,730,900,798),view),
+                "完整句子正常可见");
+        System.out.println("PASS Step2RoutingCheck (20 checks)");
     }
 }

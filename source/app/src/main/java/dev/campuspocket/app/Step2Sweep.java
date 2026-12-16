@@ -24,7 +24,7 @@ final class Step2Sweep {
     boolean observe(TrainingPage page, PageModel.Bounds view, Step2Traversal path, TrainingScore scores) {
         SpeakingCards cards=page.cards;
         for (PageModel.Line row : cards.sentences) {
-            if (!Step2Traversal.fullyVisible(row.bounds, view)) continue;
+            if (!Step2Traversal.fullyVisible(row, view)) continue;
             String id=path.key(row.text);
             if (id.isEmpty() || cards.ambiguous(row.text)) return false;
             seen.add(id);

@@ -43,7 +43,7 @@ final class Step2Scroll {
     private Map<String,Integer> positions(SpeakingCards cards, PageModel.Bounds view) {
         Map<String,Integer> result = new LinkedHashMap<>();
         for (PageModel.Line line : cards.sentences) {
-            if (!Step2Traversal.fullyVisible(line.bounds, view)) continue;
+            if (!Step2Traversal.fullyVisible(line, view)) continue;
             result.put(line.text, line.bounds.y() - view.top);
         }
         return result;

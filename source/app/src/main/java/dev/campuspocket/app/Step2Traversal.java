@@ -78,7 +78,7 @@ final class Step2Traversal {
     static List<String> visible(SpeakingCards cards, PageModel.Bounds view) {
         List<String> lines = new ArrayList<>();
         for (PageModel.Line l : cards.sentences)
-            if (fullyVisible(l.bounds, view)) lines.add(l.text);
+            if (fullyVisible(l, view)) lines.add(l.text);
         return lines;
     }
 
@@ -88,6 +88,19 @@ final class Step2Traversal {
      */
     static boolean fullyVisible(PageModel.Bounds b, PageModel.Bounds view) {
         return b != null && b.bottom > b.top && b.top >= view.top && b.bottom <= view.bottom - 1;
+    }
+
+    /**
+     * 视口底边把卡片/文字裁掉时，WebView 有时只暴露截断的半句（例如
+     * "Also, putting on hanfu is like stepping"），但节点外框仍落在视口内。
+     * 这种半句若被纳入帧，下一页变成完整句后 bind 会因文本不一致永久失败。
+     * 因此没有句末标点的行，只有离视口底边足够远时才按完整可见处理。
+     */
+    static boolean fullyVisible(PageModel.Line line, PageModel.Bounds view) {
+        if (line == null || !fullyVisible(line.bounds, view)) return false;
+        String text = line.text == null ? "" : line.text.trim();
+        boolean terminal = text.matches("(?s).*[.!?…。！？][’'\"”]?$");
+        return terminal || line.bounds.bottom <= view.bottom - 48;
     }
 
     // Exactly one possible alignment with the previous viewport is required.
