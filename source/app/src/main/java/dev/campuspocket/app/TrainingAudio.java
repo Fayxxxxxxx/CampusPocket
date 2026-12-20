@@ -5,10 +5,12 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.util.Log;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
@@ -40,6 +42,9 @@ final class TrainingAudio {
     private float appliedRate = 1f;
     private String preparedText = "";
     private boolean playing, useSystemVoice, startDelayReported;
+    /** 朗读语音自身响度太低：在 MediaPlayer 上开系统响度增强，不改系统媒体音量档位。 */
+    private LoudnessEnhancer loudness;
+    private static final int TTS_LOUDNESS_GAIN_MB = 600;
     private long playbackStartedAt, inactiveAt;
     private boolean outputReported;
     private final Runnable timeout = () -> fail(voiceDescription() + "准备超时。");
@@ -59,6 +64,8 @@ final class TrainingAudio {
     private static final String PRESET_VOICE = "FunAudioLLM/CosyVoice2-0.5B:anna";
 
     boolean usingPersonalVoice() { return !useSystemVoice && !voice.key.isEmpty(); }
+
+    boolean isPlaying() { return playing; }
 
     private boolean presetFallback;
 
@@ -190,6 +197,20 @@ final class TrainingAudio {
         if (ticket != generation) return;
         try {
             player = new MediaPlayer();
+            try {
+                LoudnessEnhancer effect = new LoudnessEnhancer(player.getAudioSessionId());
+                try {
+                    effect.setTargetGain(TTS_LOUDNESS_GAIN_MB);
+                    effect.setEnabled(true);
+                    loudness = effect;
+                    Log.i("CPB-L", "朗读语音响度增强已启用（+" + (TTS_LOUDNESS_GAIN_MB / 100) + "dB）");
+                } catch (RuntimeException unavailable) {
+                    try { effect.release(); } catch (RuntimeException ignored) {}
+                    loudness = null;
+                }
+            } catch (RuntimeException unavailable) {
+                loudness = null;
+            }
             player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             player.setDataSource(file.getAbsolutePath());

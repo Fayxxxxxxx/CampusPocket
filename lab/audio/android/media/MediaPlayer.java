@@ -1,5 +1,6 @@
 package android.media;
 public class MediaPlayer {
+    public int getAudioSessionId() { return 1; }
     public int position, duration = 52000;
     public android.media.AudioDeviceInfo getRoutedDevice() { return null; }
     public boolean setPreferredDevice(android.media.AudioDeviceInfo device) { return false; }

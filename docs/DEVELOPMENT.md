@@ -13,7 +13,7 @@ cd source
 gradle assembleDebug      # 或使用 Android Studio 打开 source 目录
 ```
 
-- debug 变体：`applicationIdSuffix .local.r504`、`versionNameSuffix -local`，输出包名 `dev.campuspocket.app.practice.local.r504`，版本 `5.0.4-local (506)`。
+- debug 变体沿用分享版包名 dev.campuspocket.app.practice.share.r504，版本 6.0.0（600）。
 - 项目自带 `build.gradle` 使用 Gradle 属性注入密钥：
   ```groovy
   buildConfigField "String", "BUNDLED_DEEPSEEK_KEY", "\"${project.findProperty('DEEPSEEK_API_KEY') ?: ''}\""

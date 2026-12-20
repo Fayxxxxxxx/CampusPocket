@@ -111,7 +111,7 @@ public final class TrainingSettingsActivity extends Activity {
 
         LinearLayout asr = Ui.card(this);
         asr.addView(Ui.text(this, "转写接口", 18, Ui.INK, true));
-        asr.addView(Ui.text(this, "保留给后续听力和转写使用。口语对话优先读取 U校园显示的文字。", 13, Ui.SUB, false));
+        asr.addView(Ui.text(this, "听力训练会把 U校园 播放的音频发送到转写服务。请填写转写模型 ID。若与文本模型共用地址和密钥，前两项可留空。", 13, Ui.SUB, false));
         asrBase = field(asr, "独立接口地址（可选）", current.audioBase, false);
         asrKey = field(asr, "转写密钥（可选）", current.audioKey, true);
         asrModel = field(asr, "转写模型 ID", current.audioModel, false);

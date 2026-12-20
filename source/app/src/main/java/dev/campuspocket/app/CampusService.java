@@ -1024,26 +1024,7 @@ public final class CampusService extends AccessibilityService {
         }, done);
     }
 
-    /** 截取当前训练窗口为 JPEG（供视觉模型分析用）。 */
-    void captureTrainingJpeg(Capture cap, java.util.function.Consumer<byte[]> done) {
-        if (android.os.Build.VERSION.SDK_INT < 30) {
-            done.accept(null);
-            return;
-        }
-        readTrainingWindow(cap, (bitmap, target) -> {
-            try {
-                int width = 720;
-                int height = Math.max(1, bitmap.getHeight() * width / bitmap.getWidth());
-                Bitmap scaled = Bitmap.createScaledBitmap(bitmap, width, height, true);
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                scaled.compress(Bitmap.CompressFormat.JPEG, 70, out);
-                scaled.recycle();
-                return out.toByteArray();
-            } catch (RuntimeException e) {
-                return null;
-            }
-        }, done);
-    }
+
 
     /** 用截图定位 Step 3 的"听示范"按钮（WebView 上报坐标不可靠）。 */
     void captureTrainingSpeech(Capture cap, java.util.function.Consumer<PageModel.Bounds> done) {
@@ -1066,6 +1047,28 @@ public final class CampusService extends AccessibilityService {
             float sx = target.width() / (float) width, sy = target.height() / (float) height;
             return new PageModel.Bounds(target.left + Math.round(box.left * sx), target.top + Math.round(box.top * sy),
                     target.left + Math.round(box.right * sx), target.top + Math.round(box.bottom * sy));
+        }, done);
+    }
+
+    // 仅在本地取样目标选项的字母圆点，截图不落盘。null 表示不可判断。
+    void checkListeningChoice(Capture cap, PageModel.Bounds text, java.util.function.Consumer<Boolean> done) {
+        readTrainingWindow(cap, (bitmap, window) -> {
+            int w = bitmap.getWidth(), h = bitmap.getHeight();
+            int y = (text.y()-window.top)*h/window.height();
+            int x = (text.left-window.left)*w/window.width();
+            if (x < w*18/100 || x > w*29/100 || y<h/10 || y>h*85/100) return null;
+            int blue=0, grey=0;
+            for (int row=y-w/25; row<y+w/25; row+=2) {
+                for (int col=w*12/100; col<w*21/100; col+=2) {
+                    int px=bitmap.getPixel(col,row);
+                    int r=(px>>16)&255, g=(px>>8)&255, b=px&255;
+                    if (b>195 && b-r>100 && b-g>65) blue++;
+                    if (r>=224 && r<250 && b>=r && b-r<18) grey++;
+                }
+            }
+            if (blue > w*w/5500) return Boolean.TRUE;
+            if (grey > w*w/5500) return Boolean.FALSE;
+            return null;
         }, done);
     }
 
@@ -1247,6 +1250,122 @@ public final class CampusService extends AccessibilityService {
         if (bounds == null || cap.page.blocked) return false;
         int x = bounds.x(), y = bounds.y();
         return trainingPoint(cap, x, y) && tapCampus(cap, x, y);
+    }
+
+    /** 听力页面的纵向滑动：forward=true 内容上滑（往下箭头/看后面的题），false 回到顶部。 */
+    boolean listeningScroll(Capture cap, boolean forward) {
+        return listeningScroll(cap,forward,false);
+    }
+
+    boolean listeningScroll(Capture cap, boolean forward, boolean fine) {
+        if (cap == null || cap.page.blocked || !active(cap.window)) return false;
+        AccessibilityNodeInfo root = applicationRoot();
+        if (!isCampus(root) || root.getWindowId() != cap.window) return false;
+        Rect bounds = new Rect();
+        root.getBoundsInScreen(bounds);
+        if (bounds.width() < 300 || bounds.height() < 600) return false;
+        int x = bounds.centerX();
+        int y1 = bounds.top + Math.round(bounds.height() * (forward ? 0.62f : 0.34f));
+        int y2 = bounds.top + Math.round(bounds.height() * (fine ? (forward ? 0.50f : 0.46f) : (forward ? 0.34f : 0.62f)));
+        if (!trainingPoint(cap, x, y1) || !trainingPoint(cap, x, y2)) return false;
+        Path path = new Path();
+        path.moveTo(x, y1);
+        path.lineTo(x, y2);
+        return dispatchGesture(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 420)).build(), null, null);
+    }
+
+    /** 视听训练视频填空题：把当前 U校园 页面所有可见的空输入框填入占位文本，返回成功数量。 */
+    int fillEmptyEditable(Capture cap, String value) {
+        if (cap == null || cap.page.blocked || value == null || value.isEmpty()) return 0;
+        AccessibilityNodeInfo root = applicationRoot();
+        if (root == null || !isCampus(root) || root.getWindowId() != cap.window) return 0;
+        int[] count = {0};
+        fillEmptyEditableNode(root, value, count);
+        return count[0];
+    }
+
+    private void fillEmptyEditableNode(AccessibilityNodeInfo node, String value, int[] count) {
+        if (node == null || count[0] >= 20) return;
+        if (node.isEditable() && node.isEnabled() && node.isVisibleToUser()) {
+            CharSequence current = node.getText();
+            if (current == null || current.toString().trim().isEmpty()) {
+                Bundle arguments = new Bundle();
+                arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+                if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) count[0]++;
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) fillEmptyEditableNode(child, value, count);
+        }
+    }
+
+    /**
+     * 视频填空题按可见输入框顺序设置第 target 个框（从 0 开始），覆盖旧内容。
+     * 一次只设置一个框，下一轮再取新的无障碍树，避免 WebView 重排后节点失效。
+     */
+    int fillEditableAt(Capture cap, int target, String value) {
+        if (cap == null || cap.page.blocked || target < 0 || value == null || value.isEmpty()) return 0;
+        AccessibilityNodeInfo root = applicationRoot();
+        if (root == null || !isCampus(root) || root.getWindowId() != cap.window) return 0;
+        int[] index = {0};
+        boolean[] done = {false};
+        fillEditableAtNode(root, target, value, index, done);
+        return done[0] ? 1 : 0;
+    }
+
+    /** 只按当前可见空输入框的序号写入，供音频/视频填空的“补剩余空”使用，不覆盖已填内容。 */
+    int fillEmptyEditableAt(Capture cap, int target, String value) {
+        if (cap == null || cap.page.blocked || target < 0 || value == null || value.isEmpty()) return 0;
+        AccessibilityNodeInfo root = applicationRoot();
+        if (root == null || !isCampus(root) || root.getWindowId() != cap.window) return 0;
+        int[] index = {0};
+        boolean[] done = {false};
+        fillEmptyEditableAtNode(root, target, value, index, done);
+        return done[0] ? 1 : 0;
+    }
+
+    private void fillEmptyEditableAtNode(AccessibilityNodeInfo node, int target, String value,
+                                         int[] index, boolean[] done) {
+        if (node == null || done[0] || index[0] > target) return;
+        CharSequence currentText = node.getText();
+        if (node.isEditable() && node.isEnabled() && node.isVisibleToUser()
+                && (currentText == null || currentText.toString().trim().isEmpty())) {
+            if (index[0] == target) {
+                Bundle arguments = new Bundle();
+                arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+                if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) done[0] = true;
+                index[0]++;
+                return;
+            }
+            index[0]++;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) fillEmptyEditableAtNode(child, target, value, index, done);
+            if (done[0] || index[0] > target) return;
+        }
+    }
+
+    private void fillEditableAtNode(AccessibilityNodeInfo node, int target, String value,
+                                    int[] index, boolean[] done) {
+        if (node == null || done[0] || index[0] > target) return;
+        if (node.isEditable() && node.isEnabled() && node.isVisibleToUser()) {
+            if (index[0] == target) {
+                Bundle arguments = new Bundle();
+                arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+                if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) done[0] = true;
+                index[0]++;
+                return;
+            }
+            index[0]++;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) fillEditableAtNode(child, target, value, index, done);
+            if (done[0] || index[0] > target) return;
+        }
     }
 
     /** Step 1 直接横滑到 Step 2：next=true 手指从右往左滑（通常切到下一项），false 反向。 */
@@ -1690,7 +1809,22 @@ public final class CampusService extends AccessibilityService {
 
     Capture capture(boolean includeTree) {
         AccessibilityNodeInfo root = applicationRoot();
-        if (!isCampus(root)) return null;
+        if (!isCampus(root)) {
+            StringBuilder rejected = new StringBuilder("capture rejected root=");
+            rejected.append(root == null ? "null" : root.getPackageName());
+            java.util.List<AccessibilityWindowInfo> rootWindows = getWindows();
+            rejected.append(" windows=").append(rootWindows == null ? -1 : rootWindows.size());
+            if (rootWindows != null) {
+                for (AccessibilityWindowInfo window : rootWindows) {
+                    if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    AccessibilityNodeInfo focused = window.getRoot();
+                    if (focused != null) rejected.append('[').append(focused.getPackageName())
+                            .append(window.isFocused() ? ":focused" : "").append(']');
+                }
+            }
+            android.util.Log.w("CPB-A", rejected.toString());
+            return null;
+        }
         String packageName = root.getPackageName().toString();
         Map<Integer, AccessibilityNodeInfo> actions = new HashMap<>();
         Map<Integer, Rect> actionBounds = new HashMap<>();

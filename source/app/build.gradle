@@ -10,19 +10,18 @@ android {
         applicationId 'dev.campuspocket.app.practice'
         minSdk 26
         targetSdk 34
-        versionCode 506
-        versionName '5.0.4'
+        versionCode 600
+        versionName '6.0.0'
         // 默认不内置任何密钥；用户可在 App 设置中填写自己的 API Key。
         // 构建时可用 -PDEEPSEEK_API_KEY=... -PPERSONAL_VOICE_API_KEY=... 或 gradle.properties 注入。
-        buildConfigField "String", "BUNDLED_DEEPSEEK_KEY", "\"${project.findProperty('DEEPSEEK_API_KEY') ?: ''}\""
-        buildConfigField "String", "BUNDLED_VOICE_KEY", "\"${project.findProperty('PERSONAL_VOICE_API_KEY') ?: ''}\""
+        buildConfigField "String", "BUNDLED_DEEPSEEK_KEY", ("\"${project.findProperty('DEEPSEEK_API_KEY') ?: ''}\"")
+        buildConfigField "String", "BUNDLED_VOICE_KEY", ("\"${project.findProperty('PERSONAL_VOICE_API_KEY') ?: ''}\"")
     }
 
     // 本地构建独立安装，保留已有灰度版的配置。
     buildTypes {
         debug {
-            applicationIdSuffix '.local.r504'
-            versionNameSuffix '-local'
+            applicationIdSuffix '.share.r504'
         }
     }
 

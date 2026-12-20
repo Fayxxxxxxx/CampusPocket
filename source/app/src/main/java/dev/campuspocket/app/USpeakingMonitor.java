@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -52,6 +53,11 @@ final class USpeakingMonitor {
     private long trainingSnapshotAt;
     private long trainingMissingAt = -1;
     private String followNote = "";
+    /** 听力训练（第一版只处理 Pre-listening），与口语训练互相独立。 */
+    private ListeningTraining listening;
+    private String listeningNote = "";
+    private String lastRefreshState = "";
+    private boolean suspendedForPermission;
 
     USpeakingMonitor(CampusService service, Handler ui, OverlayWindow overlay, Store store) {
         this.service = service;
@@ -115,8 +121,15 @@ final class USpeakingMonitor {
 
     private void refresh() {
         scheduledAt = 0;
-        if (stopped) return;
+        if (stopped || suspendedForPermission) return;
         CampusService.Capture capture = training == null ? service.capture() : trainingCapture();
+        String state = (capture == null ? "capture=null"
+                : "capture=" + capture.packageName + " lines=" + capture.lines.size())
+                + " foreground=" + foreground + " stopped=" + stopped + " showing=" + overlay.showing();
+        if (!state.equals(lastRefreshState)) {
+            lastRefreshState = state;
+            Log.i("CPB-M", "refresh " + state);
+        }
         if (capture == null) {
             if (training != null && trainingCapturePending()) {
                 schedule(150);
@@ -152,7 +165,7 @@ final class USpeakingMonitor {
             modulePackage = capture.packageName;
             moduleWindow = capture.window;
         }
-        if (training == null && autoRestartAt > 0 && now() >= autoRestartAt) {
+        if (listening == null && training == null && autoRestartAt > 0 && now() >= autoRestartAt) {
             autoRestartAt = 0;
             if (!snapshot.protectedPage) {
                 startTraining(lastOnlyFollow, true);
@@ -198,14 +211,15 @@ final class USpeakingMonitor {
 
     private void schedule(long delay) {
         long due = now() + delay;
-        if (stopped || scheduledAt != 0 && scheduledAt <= due) return;
+        if (stopped || suspendedForPermission || scheduledAt != 0 && scheduledAt <= due) return;
         scheduledAt = due;
         ui.removeCallbacks(read);
         ui.postDelayed(read, delay);
     }
 
     private void render() {
-        if (!foreground) return;
+        if (!foreground || suspendedForPermission) return;
+        Log.i("CPB-M", "render: expanded=" + expanded + " showing=" + overlay.showing());
         try {
             renderOverlay();
         } catch (RuntimeException error) {
@@ -237,6 +251,22 @@ final class USpeakingMonitor {
             String trainingButton = training != null ? "停止口语训练" : stoppedOnModelReply ? "重试当前任务" : "开始口语训练";
             panel.addView(Ui.button(service, trainingButton, true, this::toggleTraining));
             Ui.gap(panel, 9);
+            String listeningButton = listening != null ? "停止听力训练" : "开始听力训练";
+            if (listening == null && training == null) {
+                LinearLayout actions = Ui.row(service);
+                Ui.stretch(actions, Ui.button(service, listeningButton, true, this::toggleListening));
+                Ui.spaceX(actions, 8);
+                Ui.stretch(actions, Ui.button(service, roundsText(), false, () -> {
+                    targetRounds = (targetRounds + 1) % 6;
+                    render();
+                }));
+                panel.addView(actions);
+            } else panel.addView(Ui.button(service, listeningButton, true, this::toggleListening));
+            Ui.gap(panel, 9);
+            if (listening == null && training == null) {
+                panel.addView(Ui.button(service, "仅续答本轮", false, () -> { targetRounds = 1; toggleListening(); }));
+                Ui.gap(panel, 9);
+            }
             followButton = Ui.button(service, "", true, this::toggleFollow);
             panel.addView(followButton);
             Ui.gap(panel, 9);
@@ -252,7 +282,7 @@ final class USpeakingMonitor {
             panel.addView(Ui.button(service, "保存诊断包", false, this::export));
             capsule = caption = null;
             updateLabels();
-            overlay.show(panel, OverlayWindow.Mode.PANEL, training != null);
+            overlay.show(panel, OverlayWindow.Mode.PANEL, training != null || listening != null);
         } else {
             LinearLayout chip = Ui.column(service);
             chip.setBackground(Ui.ripple(service, Ui.DARK, 17, 0));
@@ -278,7 +308,7 @@ final class USpeakingMonitor {
             overlay.dragHandle(chip, true, true);
             details = sampling = followButton = null;
             updateLabels();
-            overlay.show(chip, OverlayWindow.Mode.CHIP, training != null);
+            overlay.show(chip, OverlayWindow.Mode.CHIP, training != null || listening != null);
         }
     }
 
@@ -286,21 +316,25 @@ final class USpeakingMonitor {
         String title = snapshot.screen.label + (snapshot.step >= 0 ? " · Step " + snapshot.step : "");
         // 诊断控制台：把触控生命周期直接显示在浮窗标题栏。
         if (training != null) title = title + " · 运行中";
+        if (listening != null) title = "听力 " + progressText();
         if (capsule != null) {
             update(capsule, title);
-            String brief = training != null || !followNote.isEmpty() ? followNote : snapshot.state();
+            String brief = listening != null ? listeningNote
+                    : (training != null || !followNote.isEmpty() ? followNote : snapshot.state());
             update(caption, brief + (autoSample ? " · 采样" : ""));
             caption.setTextColor(snapshot.issue == USpeakingEngine.Issue.NONE ? Ui.LILAC : 0xffffcca1);
         }
         if (details == null) return;
         if (followButton != null) {
             update(followButton, "只练 Step 2");
-            followButton.setVisibility(training == null ? android.view.View.VISIBLE : android.view.View.GONE);
+            followButton.setVisibility(training == null && listening == null
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         String flags = snapshot.scope == USpeakingEngine.Scope.CONFIRMED ? "U听说已识别"
                 : snapshot.scope == USpeakingEngine.Scope.ENTRY ? "已见 U听说入口" : "模块待确认";
         StringBuilder text = new StringBuilder(title).append(" · ").append(flags).append("\n").append(snapshot.state());
         if (!followNote.isEmpty()) text.append("\n训练  ").append(followNote);
+        if (!listeningNote.isEmpty()) text.append("\n听力  ").append(listeningNote);
         if (snapshot.question >= 0) text.append("\n题号  ").append(snapshot.question).append('/').append(snapshot.questions);
         if (snapshot.turns >= 0) text.append("\n话轮  ").append(snapshot.turns).append('/').append(snapshot.turnLimit);
         if (!snapshot.instruction.isEmpty()) text.append("\n要求  ").append(snapshot.instruction);
@@ -351,6 +385,11 @@ final class USpeakingMonitor {
             training.finish("已停止。若 U校园还在录音，请在当前页面检查录音状态。");
             return;
         }
+        if (listening != null) {
+            followNote = "请先停止听力训练。";
+            updateLabels();
+            return;
+        }
         CampusService.Capture cap = service.capture();
         if (cap == null || cap.page.blocked) {
             followNote = "请先打开 U口语首页或口语训练目录。";
@@ -376,6 +415,100 @@ final class USpeakingMonitor {
         expanded = false;
         render();
         training.start(onlyFollow, autoContinue);
+    }
+
+    // 0 表示用户手动停止前持续训练。
+    private int targetRounds;
+    private String roundsText() { return targetRounds==0 ? "连续" : "轮数 " + targetRounds; }
+    private String progressText() { return targetRounds==0 ? "第 " + currentRound + " 轮" : currentRound + "/" + targetRounds; }
+    private boolean moreRounds() { return targetRounds==0 || currentRound < targetRounds; }
+    private int currentRound = 1;
+
+    private void toggleListening() {
+        if (listening != null) {
+            Log.i("CPB-L", "toggleListening: stop requested");
+            listening.finish("已停止听力训练。");
+            return;
+        }
+        Log.i("CPB-L", "toggleListening: start requested, training=" + (training != null));
+        if (training != null) {
+            listeningNote = "请先停止口语训练。";
+            updateLabels();
+            return;
+        }
+        CampusService.Capture cap = service.capture();
+        if (cap == null || cap.page.blocked) {
+            listeningNote = "请先进入 U听力 训练页（Pre-listening）。";
+            updateLabels();
+            return;
+        }
+        autoRestartAt = 0;
+        currentRound = 1;
+        stopSampling("listening_started");
+        message = "";
+        listeningNote = "正在识别听力页面…";
+        listening = new ListeningTraining(service, ui, this, store);
+        expanded = false;
+        render();
+        listening.start();
+        Log.i("CPB-L", "toggleListening: ListeningTraining.start() returned");
+    }
+
+    void listeningProgress(String status) {
+        if (status == null || status.equals(listeningNote)) return;
+        listeningNote = status;
+        updateLabels();
+    }
+
+    boolean hasNextListeningRound() {
+        return !stopped && listening != null && moreRounds();
+    }
+
+    void listeningFinished(ListeningTraining run, String status) {
+        if (listening != run) return;
+        Log.i("CPB-L", "listeningFinished: " + status);
+        listening = null;
+        listeningNote = status == null ? "" : status;
+        if (run.returnedHome) {
+            listeningNote = "已完成 " + progressText() + " " + run.qualityNote;
+            if (moreRounds() && run.reportComplete && (targetRounds==0 || !run.pauseForQuality) && !stopped) {
+                CampusService.Capture cap = service.capture();
+                if (cap != null && !cap.page.blocked && ListeningPage.read(cap.lines).kind == ListeningPage.Kind.HOME) {
+                    currentRound++;
+                    expanded = false;
+                    listening = new ListeningTraining(service, ui, this, store);
+                    Log.i("CPB-L", "连续听力 " + progressText());
+                    render();
+                    listening.start();
+                    return;
+                }
+            }
+        }
+        if (PlaybackCapture.courseActive()) PlaybackCapture.closeCourse();
+        targetRounds = 0;
+        currentRound = 1;
+        if (foreground && !stopped) {
+            expanded = true;
+            render();
+        }
+    }
+
+    /** 启动系统内录授权 Activity 期间暂停抓页面、关浮窗，避免和无障碍/窗口过渡互相卡住。 */
+    void suspendForPermission() {
+        suspendedForPermission = true;
+        scheduledAt = 0;
+        ui.removeCallbacks(read);
+        overlay.dismiss();
+        capsule = caption = details = sampling = followButton = null;
+        Log.i("CPB-M", "suspendForPermission");
+    }
+
+    void resumeAfterPermission() {
+        if (!suspendedForPermission) return;
+        suspendedForPermission = false;
+        scheduledAt = 0;
+        Log.i("CPB-M", "resumeAfterPermission");
+        schedule(300);
     }
 
     void trainingProgress(String status) {
@@ -666,6 +799,7 @@ final class USpeakingMonitor {
             training.forbidRestart();
             training.finish("无障碍服务中断，口语训练已暂停。");
         }
+        if (listening != null) listening.finish("无障碍服务中断，听力训练已暂停。");
         stopSampling("service_interrupted");
     }
 
@@ -677,6 +811,7 @@ final class USpeakingMonitor {
             training.forbidRestart();
             training.finish("服务已断开，口语训练已暂停。");
         }
+        if (listening != null) listening.finish("服务已断开，听力训练已暂停。");
         if (autoSample) session.event("sampling_stopped", "service_disconnected");
         overlay.dismiss();
     }

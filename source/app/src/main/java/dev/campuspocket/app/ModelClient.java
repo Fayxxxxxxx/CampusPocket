@@ -208,42 +208,6 @@ final class ModelClient {
         }
     }
 
-    /**
-     * 视觉模型：把截图发给 Qwen3-VL，回答"这是什么页面、该点哪个按钮"。
-     * 只在流程卡住时调用，平时仍用快速规则。
-     */
-    static String vision(Store.Config c, byte[] jpeg, String prompt) throws Exception {
-        String key = c.speechKey();
-        if (key.isEmpty()) throw new IOException("缺少视觉模型密钥。");
-        URL url = new URL("https://api.siliconflow.cn/v1/chat/completions");
-        HttpURLConnection connection = connect(url, key);
-        try {
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(40000);
-            connection.setRequestMethod("POST");
-            JSONObject body = new JSONObject();
-            body.put("model", "Qwen/Qwen3-VL-8B-Instruct");
-            body.put("max_tokens", 300);
-            JSONArray content = new JSONArray();
-            content.put(new JSONObject().put("type", "text").put("text", prompt));
-            String data = "data:image/jpeg;base64,"
-                    + android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP);
-            content.put(new JSONObject().put("type", "image_url")
-                    .put("image_url", new JSONObject().put("url", data)));
-            body.put("messages", new JSONArray().put(
-                    new JSONObject().put("role", "user").put("content", content)));
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            connection.setFixedLengthStreamingMode(bytes.length);
-            try (OutputStream out = connection.getOutputStream()) {
-                out.write(bytes);
-            }
-            return answerContent(response(connection), false);
-        } finally {
-            connection.disconnect();
-        }
-    }
-
     static final class MissingAnswer extends IOException {
         MissingAnswer(String message) { super(message); }
     }

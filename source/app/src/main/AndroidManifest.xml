@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <queries>
         <package android:name="cn.unipus.cloud"/>
@@ -23,6 +24,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name="dev.campuspocket.app.ListeningCaptureActivity" android:exported="false"
+            android:excludeFromRecents="true"/>
         <service android:name="dev.campuspocket.app.CampusService" android:label="@string/service_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter>
@@ -32,5 +35,7 @@
         </service>
         <service android:name="dev.campuspocket.app.KeepAliveService"
             android:exported="false" android:foregroundServiceType="specialUse"/>
+        <service android:name="dev.campuspocket.app.PlaybackCapture"
+            android:exported="false" android:foregroundServiceType="mediaProjection"/>
     </application>
 </manifest>

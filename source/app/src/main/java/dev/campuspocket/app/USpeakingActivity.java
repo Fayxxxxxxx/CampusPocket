@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -64,17 +65,29 @@ public final class USpeakingActivity extends Activity {
         LinearLayout titles = Ui.column(this);
         titles.addView(Ui.text(this, "校园随练", 30, Ui.INK, true));
         Ui.gap(titles, 6);
-        titles.addView(Ui.text(this, "U听说 · 逐句练习 5.0.4", 13, Ui.SUB, false));
+        titles.addView(Ui.text(this, "U听说 · 逐句练习 6.0.0", 13, Ui.SUB, false));
         topRow.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         topRow.addView(new Ui.Cat(this),
                 new LinearLayout.LayoutParams(Ui.dp(this, 86), Ui.dp(this, 86)));
         body.addView(topRow);
         Ui.gap(body, 16);
 
-        body.addView(Ui.text(this, "进入 U校园的「范例学习」，在 Step 2 点浮窗里的「只练 Step 2」。如需连续练习其他板块，选择「开始口语训练」。", 14, Ui.SUB, false));
+        body.addView(Ui.text(this, "打开 U听力首页或当前题，点深色浮窗 → 开始听力训练。默认连续运行，点「连续」可选 1–5 轮。需要退出时点浮窗 → 停止听力训练。系统授权有效期间复用，无法确认题目时暂停。口语跟读请进入范例学习 Step 2。", 14, Ui.SUB, false));
         Ui.gap(body, 14);
         body.addView(Ui.button(this, "API 与语音", true, () -> startActivity(new Intent(this, TrainingSettingsActivity.class))));
         Ui.gap(body, 18);
+        body.addView(Ui.button(this, "听力复盘", false, () -> {
+            String material = store.prefs.getString("review_material", "");
+            if (material.isEmpty()) material = store.prefs.getString("while_resume_transcript", "")
+                    + "\n\n" + store.prefs.getString("while_resume_fingerprint", "");
+            new android.app.AlertDialog.Builder(this).setTitle("听力复盘")
+                    .setMessage(store.prefs.getString("review_stop", "") + "\n最近五轮（新到旧）\n"
+                    + store.prefs.getString("review_history", store.prefs.getString("review_report", "暂无"))
+                    + "\n最新纠错记录\n" + store.prefs.getString("review_recovery", "") + "\nPost 讲解\n" + store.prefs.getString("review_errors", "")
+                    + "\n本轮答题记录\n" + store.prefs.getString("review_answers", "暂无")
+                    + "\n\n" + material).setPositiveButton("关闭", null).show();
+        }));
+        Ui.gap(body, 14);
         LinearLayout monitor = Ui.card(this);
         monitor.addView(Ui.sectionTitle(this, "wave", "实时监测"));
         Ui.gap(monitor, 9);
@@ -120,9 +133,6 @@ public final class USpeakingActivity extends Activity {
             Ui.gap(policy, 5);
         }
         body.addView(policy);
-
-        Ui.gap(body, 18);
-        body.addView(Ui.text(this, "CampusPocket · 仅供学习交流，请遵守相关平台规则", 13, Ui.SUB, true));
 
         Ui.gap(body, 18);
     }

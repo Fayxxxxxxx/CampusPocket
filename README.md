@@ -1,10 +1,14 @@
 # CampusPocket（校园随练）
 
+**听力版 6.0.0**　[下载 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.0.0/CampusPocket-6.0.0.apk) · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md)
+
+听力训练需要 Android 10 或以上、文本模型和音频转写服务。首次请在浮窗把「连续」点成「轮数 1」，再点「开始听力训练」。训练会自动提交，连续模式请用「停止听力训练」退出。分享版与下方旧版口语可并存，设置独立，建议仅启用一个无障碍服务。
+
 > 面向 U校园「自适应训练·口语」的 Android 无障碍自动化助手：自动完成 Step 2 跟读 → Step 3 → AI 口语对话 10 轮 → 评价 → 自由表达 → 提交 → 回主页，并自动进入下一话题，直到你手动停止。
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
-![Version](https://img.shields.io/badge/version-5.0.4--local-blue)
+![Version](https://img.shields.io/badge/version-6.0.0-blue)
 ![GitHub](https://img.shields.io/badge/GitHub-Fayxxxxxxx%2FCampusPocket-181717?logo=github)
 ![verify](https://github.com/Fayxxxxxxx/CampusPocket/actions/workflows/verify.yml/badge.svg)
 
@@ -31,7 +35,7 @@
 - **自由表达**：自动录音、提交、确认提交。
 - **自动下一轮**：回主页等待卡片刷新，自动点「开始训练/继续训练」，循环直到手动停止。
 - **自动续跑防呆**：按“本轮是否有已验证进展”计数，连续 4 次无进展会暂停并等待（退避 4/8/16 秒）；安全上限、配置缺失、离开前台、无障碍中断等情况不会自动重启。
-- **本机运行**：界面读取、点击/滑动/长按都在本机由无障碍服务完成；只把你配置的模型/语音服务需要的文本发给对应接口。
+- **本机运行**：界面读取、点击/滑动/长按都在本机由无障碍服务完成；听力模式会将练习音频发送到转写接口，并将题目和原文发送到文本接口。详见[隐私说明](docs/PRIVACY.md)。
 
 ### 已验证内容（版本 5.0.4-local）
 
@@ -40,9 +44,9 @@ Step3 英文提示词复述题已离线测试通过，完整真机轮次仍建�
 
 ---
 
-## 下载与安装
+## 旧版口语 5.0.4 下载与安装
 
-1. 打开 [Releases](https://github.com/Fayxxxxxxx/CampusPocket/releases) 下载最新 APK（`CampusPocket-5.0.4-local.apk`）。
+1. 打开 [Releases](https://github.com/Fayxxxxxxx/CampusPocket/releases) 下载口语稳定版 APK（`CampusPocket-5.0.4-local.apk`）。
 2. 传到手机安装（允许「安装未知应用」）。
 3. 按教程开启权限并配置 API Key。**本仓库的 APK 不内置任何 API Key**，需要你自己填写。
 
@@ -144,7 +148,7 @@ gradle assembleDebug
   PERSONAL_VOICE_API_KEY=你的硅基流动Key
   ```
   或使用 `gradle assembleDebug -PDEEPSEEK_API_KEY=... -PPERSONAL_VOICE_API_KEY=...`。
-- debug 构建包名为 `dev.campuspocket.app.practice.local.r504`，版本名 `5.0.4-local`。
+- debug 构建包名为 dev.campuspocket.app.practice.share.r504，版本为 6.0.0（600）。
 
 ### 离线测试
 
