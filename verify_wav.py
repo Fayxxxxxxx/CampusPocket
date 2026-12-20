@@ -4,7 +4,7 @@ j=Path(__file__).parent/'source/app/src/main/java/dev/campuspocket/app'
 s=(j/'PlaybackCapture.java').read_text('utf8')
 a=s.index('    static int sampleRate')
 b=s.index('    static volatile boolean running;')
-c=s.index('    private static void header')
+c=s.index('    static void header')
 d=s.index('\n    }',c)+6
 code='''import java.io.*;
 class LongAudio {

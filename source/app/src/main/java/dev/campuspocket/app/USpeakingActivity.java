@@ -65,14 +65,14 @@ public final class USpeakingActivity extends Activity {
         LinearLayout titles = Ui.column(this);
         titles.addView(Ui.text(this, "校园随练", 30, Ui.INK, true));
         Ui.gap(titles, 6);
-        titles.addView(Ui.text(this, "U听说 · 逐句练习 6.0.0", 13, Ui.SUB, false));
+        titles.addView(Ui.text(this, "U听说 · 逐句练习 6.1.0 测试版", 13, Ui.SUB, false));
         topRow.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         topRow.addView(new Ui.Cat(this),
                 new LinearLayout.LayoutParams(Ui.dp(this, 86), Ui.dp(this, 86)));
         body.addView(topRow);
         Ui.gap(body, 16);
 
-        body.addView(Ui.text(this, "打开 U听力首页或当前题，点深色浮窗 → 开始听力训练。默认连续运行，点「连续」可选 1–5 轮。需要退出时点浮窗 → 停止听力训练。系统授权有效期间复用，无法确认题目时暂停。口语跟读请进入范例学习 Step 2。", 14, Ui.SUB, false));
+        body.addView(Ui.text(this, "离线英文转写已内置，只需配置文本模型。打开 U听力首页或当前题，点深色浮窗 → 开始听力训练。默认连续运行，点「连续」可选 1–5 轮。需要退出时点浮窗 → 停止听力训练。系统授权有效期间复用，无法确认题目时暂停。口语跟读请进入范例学习 Step 2。", 14, Ui.SUB, false));
         Ui.gap(body, 14);
         body.addView(Ui.button(this, "API 与语音", true, () -> startActivity(new Intent(this, TrainingSettingsActivity.class))));
         Ui.gap(body, 18);

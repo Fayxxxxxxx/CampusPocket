@@ -28,8 +28,8 @@ public final class TrainingSettingsActivity extends Activity {
     private Store store;
     private EditText base, key, model, asrBase, asrKey, asrModel, minimumScore, step2Score;
     private SeekBar speed;
-    private TextView result, apiResult, voiceResult, deviceResult, dnsResult;
-    private Future<?> apiTest, dnsTest;
+    private TextView result, apiResult, voiceResult, deviceResult, dnsResult, local;
+    private Future<?> apiTest, dnsTest, offlineTest;
     private int apiTestTicket, dnsTestTicket;
     private TrainingAudio voiceTest;
 
@@ -56,6 +56,13 @@ public final class TrainingSettingsActivity extends Activity {
         diagnostics.addView(Ui.button(this, "检测 API 域名", false, this::checkDns));
         dnsResult = Ui.text(this, "", 13, Ui.SUB, false);
         diagnostics.addView(dnsResult);
+        local=Ui.text(this, current.offlineEnglish() ? "当前使用本机英文转写，无需转写密钥。" :
+                (current.speechReady() ? "当前使用已配置的云端转写。" : "转写配置不完整，清空转写三栏可启用离线识别。"),14,Ui.SUB,false);
+        diagnostics.addView(local);
+        TextView test=Ui.button(this,"离线识别自检",false,()->runOfflineTest(local,false));
+        test.setOnLongClickListener(v->{runOfflineTest(local,true);return true;});
+        diagnostics.addView(test);
+        diagnostics.addView(Ui.text(this,"点按测试短句，长按测试长录音。仅用内置样本，不录音、不联网。",13,Ui.SUB,false));
         content.addView(diagnostics);
         Ui.gap(content, 14);
         LinearLayout card = Ui.card(this);
@@ -64,7 +71,7 @@ public final class TrainingSettingsActivity extends Activity {
         key = field(card, "API 密钥", current.key, true);
         model = field(card, "模型 ID", current.model, false);
         Ui.gap(card, 13);
-        card.addView(Ui.text(this, "生成口语答案时，会把当前题目的可读文字发送给这里配置的服务。密钥加密保存在手机。", 13, Ui.SUB, false));
+        card.addView(Ui.text(this, "答题会把题目和转写后的文字发送到这里配置的服务。密钥加密保存在手机。", 13, Ui.SUB, false));
         Ui.gap(card, 9);
         card.addView(Ui.button(this, "测试文本 API", false, () -> test(true)));
         card.addView(Ui.button(this, "测试自由表达长回答", false, () -> test(false)));
@@ -111,7 +118,7 @@ public final class TrainingSettingsActivity extends Activity {
 
         LinearLayout asr = Ui.card(this);
         asr.addView(Ui.text(this, "转写接口", 18, Ui.INK, true));
-        asr.addView(Ui.text(this, "听力训练会把 U校园 播放的音频发送到转写服务。请填写转写模型 ID。若与文本模型共用地址和密钥，前两项可留空。", 13, Ui.SUB, false));
+        asr.addView(Ui.text(this, "三栏全部留空即可在本机识别英语，只需配置上方文本模型。题目和识别后的文字会发送给文本模型。若填写云端转写模型 ID，音频会发给对应服务。", 13, Ui.SUB, false));
         asrBase = field(asr, "独立接口地址（可选）", current.audioBase, false);
         asrKey = field(asr, "转写密钥（可选）", current.audioKey, true);
         asrModel = field(asr, "转写模型 ID", current.audioModel, false);
@@ -160,11 +167,17 @@ public final class TrainingSettingsActivity extends Activity {
             return;
         }
         try {
-            store.save(selected());
+            Store.Config next=selected();
+            if(!next.captureReady()) {
+                result.setText("云端转写配置不完整。要使用离线识别，请清空转写三栏再保存。");
+                return;
+            }
+            store.save(next);
             store.prefs.edit().putFloat("training_speed", selectedSpeed())
                     .putInt("step2_minimum_score", Integer.parseInt(target))
                     .putInt("training_minimum_score", Integer.parseInt(minimum)).apply();
-            result.setText("设置已保存。");
+            local.setText(next.offlineEnglish()?"使用本机英文转写，无需转写密钥。":"当前使用云端转写。");
+            result.setText(next.offlineEnglish()?"设置已保存，使用本机英文转写。":"设置已保存，使用云端转写。");
         } catch (Exception error) {
             result.setText(ModelClient.message(error));
         }
@@ -318,7 +331,23 @@ public final class TrainingSettingsActivity extends Activity {
         super.onStop();
     }
 
+    private void runOfflineTest(TextView status,boolean extended) {
+        if(offlineTest!=null && !offlineTest.isDone()) return;
+        if(PlaybackCapture.running || PlaybackCapture.finishing) { status.setText("请先结束正在进行的采集。"); return; }
+        status.setText("正在本机识别英文样本…");
+        android.content.Context app=getApplicationContext();
+        offlineTest=ModelClient.WORK.submit(()->{
+            String value;
+            try { value=OfflineEnglish.check(app,extended); }
+            catch(Exception e) { value="离线自检失败："+ModelClient.message(e);
+                android.util.Log.e("CPB-ASR","selfTest error",e); }
+            final String message=value;
+            runOnUiThread(()->{ if(!isDestroyed()) status.setText(message); });
+        });
+    }
+
     @Override protected void onDestroy() {
+        if(offlineTest!=null) offlineTest.cancel(true);
         apiTestTicket++;
         dnsTestTicket++;
         if (apiTest != null) apiTest.cancel(true);

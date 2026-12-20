@@ -1,14 +1,16 @@
 # CampusPocket（校园随练）
 
-**听力版 6.0.0**　[下载 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.0.0/CampusPocket-6.0.0.apk) · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md)
+**[下载 6.1.0 测试版 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.1.0-test/CampusPocket-6.1.0-no-key.apk)** · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md) · [稳定版 6.0.0](https://github.com/Fayxxxxxxx/CampusPocket/releases/tag/v6.0.0)
 
-听力训练需要 Android 10 或以上、文本模型和音频转写服务。首次请在浮窗把「连续」点成「轮数 1」，再点「开始听力训练」。训练会自动提交，连续模式请用「停止听力训练」退出。分享版与下方旧版口语可并存，设置独立，建议仅启用一个无障碍服务。
+6.1.0 支持在 ARM 手机上识别英文听力。使用 DeepSeek 时，配置文本模型，将「转写接口」下的地址、密钥和模型 ID 三栏全部留空，保存后点「离线识别自检」。安装包不含 API 密钥。题目、选项和识别出的文字仍会发给文本模型，可能产生费用。
+
+听力训练需要 Android 10 或以上。首次建议在 U听力首页展开浮窗，点「仅续答本轮」。训练会自动提交。音频播完后若仍在采集，可点「结束采集并转写」。要退出才点「停止听力训练」。同一时间只开启一个版本的无障碍服务。
 
 > 面向 U校园「自适应训练·口语」的 Android 无障碍自动化助手：自动完成 Step 2 跟读 → Step 3 → AI 口语对话 10 轮 → 评价 → 自由表达 → 提交 → 回主页，并自动进入下一话题，直到你手动停止。
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
-![Version](https://img.shields.io/badge/version-6.0.0-blue)
+![Version](https://img.shields.io/badge/version-6.1.0--test-blue)
 ![GitHub](https://img.shields.io/badge/GitHub-Fayxxxxxxx%2FCampusPocket-181717?logo=github)
 ![verify](https://github.com/Fayxxxxxxx/CampusPocket/actions/workflows/verify.yml/badge.svg)
 
@@ -35,7 +37,7 @@
 - **自由表达**：自动录音、提交、确认提交。
 - **自动下一轮**：回主页等待卡片刷新，自动点「开始训练/继续训练」，循环直到手动停止。
 - **自动续跑防呆**：按“本轮是否有已验证进展”计数，连续 4 次无进展会暂停并等待（退避 4/8/16 秒）；安全上限、配置缺失、离开前台、无障碍中断等情况不会自动重启。
-- **本机运行**：界面读取、点击/滑动/长按都在本机由无障碍服务完成；听力模式会将练习音频发送到转写接口，并将题目和原文发送到文本接口。详见[隐私说明](docs/PRIVACY.md)。
+- **本机运行**：界面读取、点击/滑动/长按都在本机由无障碍服务完成；本机英文转写在手机上处理练习音频，选择云端转写时才向转写服务发送音频。两种模式都会向文本接口发送题目和相关原文。详见[隐私说明](docs/PRIVACY.md)。
 
 ### 已验证内容（版本 5.0.4-local）
 
@@ -135,6 +137,8 @@ Step3 英文提示词复述题已离线测试通过，完整真机轮次仍建�
 要求：Android SDK Platform 34、Build Tools 34.0.0、JDK 17+（Gradle 8.2+ 与 AGP 8.2.2）。
 
 ```bash
+# 在仓库根目录准备并校验英文模型和 ARM 运行库
+python prepare_offline.py
 cd source
 # 方式一：用 Android Studio 打开 source 目录并 Sync，然后 Run/Build APK
 # 方式二：已安装 Gradle 8.2+ 时
@@ -148,7 +152,7 @@ gradle assembleDebug
   PERSONAL_VOICE_API_KEY=你的硅基流动Key
   ```
   或使用 `gradle assembleDebug -PDEEPSEEK_API_KEY=... -PPERSONAL_VOICE_API_KEY=...`。
-- debug 构建包名为 dev.campuspocket.app.practice.share.r504，版本为 6.0.0（600）。
+- debug 构建包名为 dev.campuspocket.app.practice.share.r504，版本为 6.1.0-test（601）。
 
 ### 离线测试
 

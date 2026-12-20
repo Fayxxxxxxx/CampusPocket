@@ -96,7 +96,7 @@ public final class PlaybackCapture extends Service {
         noSilenceStop = intent.getBooleanExtra("no_silence_stop", false);
         Log.i("CPB-Audio", "start automatic=" + automatic + " course=" + course
                 + " noSilenceStop=" + noSilenceStop + " duration=" + intent.getIntExtra("duration", -1));
-        if (Build.VERSION.SDK_INT < 29 || !store.config().speechReady()) {
+        if (Build.VERSION.SDK_INT < 29 || !store.config().captureReady()) {
             status("播放采集需 Android 10 及转写服务。");
             signal("error");
             stopSelf();
@@ -153,7 +153,8 @@ public final class PlaybackCapture extends Service {
     }
 
     private void beginSegment(int seconds) {
-        final int rate=sampleRate(course && noSilenceStop);
+        final Store.Config config=store.config();
+        final int rate=sampleRate(config.offlineEnglish() || (course && noSilenceStop));
         try {
             AudioFormat format = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build();
@@ -171,7 +172,7 @@ public final class PlaybackCapture extends Service {
             if (automatic) {
                 status("正在等待 U校园播放。也可以手动点播放或从浮窗结束采集。");
             } else status("已授权。请在 U校园播放听力，结束后从浮窗停止并转写。");
-            new Thread(() -> record(recorder,rate), "campus-audio").start();
+            new Thread(() -> record(recorder,rate,config), "campus-audio").start();
         } catch (Exception e) {
             status("无法启动播放采集。可改用导入音频。");
             signal("error");
@@ -179,7 +180,7 @@ public final class PlaybackCapture extends Service {
         }
     }
 
-    private void record(AudioRecord recorder,int rate) {
+    private void record(AudioRecord recorder,int rate,Store.Config config) {
         File temp = null;
         String signal = "error";
         try {
@@ -239,8 +240,10 @@ public final class PlaybackCapture extends Service {
             if (!course) main.post(this::stopProjection);
             if (aborted) return;
             if (written < rate || peak < 24) throw new IOException("没有采集到 U校园声音。请确认已播放，或改用导入音频。");
-            status("正在转写 U校园听力…");
-            String text = ModelClient.transcribe(store.config(), temp, "wav", "audio/wav");
+            status(config.offlineEnglish()?"正在本机识别英文听力…":"正在转写 U校园听力…");
+            String text = config.offlineEnglish()
+                    ? OfflineEnglish.recognize(this,temp,()->aborted)
+                    : ModelClient.transcribe(config, temp, "wav", "audio/wav");
             if (aborted) return;
             store.transcript(text);
             store.prefs.edit().putBoolean("attach_once", !course).apply();
@@ -264,7 +267,7 @@ public final class PlaybackCapture extends Service {
         }
     }
 
-    private static void header(RandomAccessFile file, int size,int rate) throws IOException {
+    static void header(RandomAccessFile file, int size,int rate) throws IOException {
         file.seek(0);
         file.writeBytes("RIFF");
         file.writeInt(Integer.reverseBytes(size + 36));

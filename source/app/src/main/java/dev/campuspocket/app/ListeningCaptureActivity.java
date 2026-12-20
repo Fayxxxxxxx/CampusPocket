@@ -94,8 +94,8 @@ public final class ListeningCaptureActivity extends Activity {
             fail("已取消系统音频采集授权。");
             return;
         }
-        if (!store.config().speechReady()) {
-            fail("转写模型未配置，请先在「API 与语音」设置转写接口。");
+        if (!store.config().captureReady()) {
+            fail("云端转写配置不完整，请补齐或清空三栏启用离线识别。");
             return;
         }
         pendingService = new Intent(this, PlaybackCapture.class)

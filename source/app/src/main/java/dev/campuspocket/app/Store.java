@@ -94,6 +94,9 @@ final class Store implements Step2Checkpoint.Backend {
             return sameService && audioKey.isEmpty() ? key : audioKey;
         }
         boolean ready() { return !base.isEmpty() && !key.isEmpty() && !model.isEmpty(); }
+        // 只有三栏全空才自动选本机。半填的云端配置不改投其他服务。
+        boolean offlineEnglish() { return audioBase.isEmpty() && audioKey.isEmpty() && audioModel.isEmpty(); }
+        boolean captureReady() { return offlineEnglish() || speechReady(); }
         boolean speechReady() {
             return !speechBase().isEmpty() && !speechKey().isEmpty() && !audioModel.isEmpty();
         }

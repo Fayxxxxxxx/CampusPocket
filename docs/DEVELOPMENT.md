@@ -6,6 +6,12 @@
 - Android Gradle Plugin 8.2.2；Gradle 8.2+；JDK 17（Android Studio 自带 JDK 即可）
 - 离线测试：JDK 17+、Python 3（不需要手机、网络或 API Key）
 
+## 准备本机英文转写
+
+在仓库根目录运行 `python prepare_offline.py`，再打开 source 工程。脚本下载并校验 sherpa-onnx 1.12.27、ONNX Runtime 许可和 Zipformer 英文模型，将 Java 依赖、两个 ARM 架构的运行库和模型放入应用目录。可传入目录参数指定缓存路径。模型和运行库不直接提交到 Git。来源见[第三方说明](../source/app/src/main/assets/zip-en/NOTICE.txt)。
+
+仅运行 Python 和 JDK 离线回归时，无需下载模型。
+
 ## 构建
 
 ```bash

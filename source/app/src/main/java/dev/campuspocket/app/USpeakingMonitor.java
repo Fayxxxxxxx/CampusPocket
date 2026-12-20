@@ -251,6 +251,14 @@ final class USpeakingMonitor {
             String trainingButton = training != null ? "停止口语训练" : stoppedOnModelReply ? "重试当前任务" : "开始口语训练";
             panel.addView(Ui.button(service, trainingButton, true, this::toggleTraining));
             Ui.gap(panel, 9);
+            if(listening!=null && listening.canStopWhileSegment()) {
+                panel.addView(Ui.button(service,"结束采集并转写",false,()->{
+                    if(listening!=null) listening.endWhileManually();
+                    expanded=false;
+                    render();
+                }));
+                Ui.gap(panel,9);
+            }
             String listeningButton = listening != null ? "停止听力训练" : "开始听力训练";
             if (listening == null && training == null) {
                 LinearLayout actions = Ui.row(service);

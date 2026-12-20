@@ -1305,6 +1305,41 @@ public final class CampusService extends AccessibilityService {
      * 视频填空题按可见输入框顺序设置第 target 个框（从 0 开始），覆盖旧内容。
      * 一次只设置一个框，下一轮再取新的无障碍树，避免 WebView 重排后节点失效。
      */
+    // 只读本题页面的单词，不把可编辑框内容放进通用诊断包。
+    WatchCorrections watchCorrections(Capture cap,int target,String expected,String replacement) {
+        if(cap==null || cap.page.blocked || cap.tree==null) return null;
+        AccessibilityNodeInfo root=applicationRoot();
+        if(root==null || !isCampus(root) || root.getWindowId()!=cap.window) return null;
+        List<AccessibilityNodeInfo> nodes=new ArrayList<>();
+        ArrayDeque<AccessibilityNodeInfo> queue=new ArrayDeque<>();
+        queue.push(root);
+        int reads=0;
+        WatchCorrections fields=new WatchCorrections();
+        while(!queue.isEmpty() && ++reads<=1400) {
+            AccessibilityNodeInfo node=queue.pop();
+            if(node.isPassword()) return null;
+            if("android.widget.EditText".contentEquals(PageModel.clean(node.getClassName()))) {
+                String value=node.isShowingHintText() ? "" : PageModel.clean(node.getText());
+                if(!value.isEmpty() && !value.matches("[A-Za-z'’-]{1,50}")) return null;
+                nodes.add(node);
+                fields.add(value,node.isEditable() && node.isEnabled(),node.isVisibleToUser());
+            }
+            for(int i=node.getChildCount()-1;i>=0;i--) {
+                AccessibilityNodeInfo child=node.getChild(i);
+                if(child!=null && cap.packageName.contentEquals(PageModel.clean(child.getPackageName()))) queue.push(child);
+            }
+        }
+        if(!queue.isEmpty() || !fields.valid()) return null;
+        if(target>=0) {
+            if(!fields.targets.contains(target) || !fields.visible.get(target)
+                    || !fields.values.get(target).equals(expected) || !replacement.matches("[A-Za-z'’-]{1,50}")) return null;
+            Bundle args=new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,replacement);
+            if(!nodes.get(target).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)) return null;
+        }
+        return fields;
+    }
+
     int fillEditableAt(Capture cap, int target, String value) {
         if (cap == null || cap.page.blocked || target < 0 || value == null || value.isEmpty()) return 0;
         AccessibilityNodeInfo root = applicationRoot();
@@ -1620,8 +1655,8 @@ public final class CampusService extends AccessibilityService {
             fail("请打开具体听力题；也可以在「听说」里导入音频。");
             return;
         }
-        if (!store.config().ready() || !store.config().speechReady()) {
-            fail("自动听力需要在设置中配置文本模型和转写模型。");
+        if (!store.config().ready() || !store.config().captureReady()) {
+            fail("请配置文本模型。离线识别请将转写三栏全部留空。");
             return;
         }
         listeningPage = cap.page.audioKey();
@@ -1658,8 +1693,8 @@ public final class CampusService extends AccessibilityService {
     }
 
     void startCourseAudio(Capture cap, int duration) {
-        if (android.os.Build.VERSION.SDK_INT < 29 || !store.config().ready() || !store.config().speechReady()) {
-            fail("自动听力需要 Android 10、文本模型和语音转写模型。");
+        if (android.os.Build.VERSION.SDK_INT < 29 || !store.config().ready() || !store.config().captureReady()) {
+            fail("自动听力需要 Android 10 和文本模型。离线识别请清空转写三栏。");
             return;
         }
         if (duration > 240) {

@@ -23,3 +23,10 @@ build/
 # 临时文件
 *.log
 *.tmp
+
+# prepare_offline.py 下载并校验的第三方文件
+/source/app/libs/sherpa-onnx.jar
+/source/app/src/main/jniLibs/
+/source/app/src/main/assets/zip-en/*.onnx
+/source/app/src/main/assets/zip-en/tokens.txt
+/source/app/src/main/assets/zip-en/*-LICENSE

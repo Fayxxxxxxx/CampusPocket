@@ -26,6 +26,6 @@ suite('flow',prod(common+extra+'USpeakingTraining TrainingHold DialogueProgress 
 suite('audio',prod(['TrainingAudio','TrainingWave'])+sorted(Path('lab/audio').rglob('*.java')),['NaturalPlaybackRegression'])
 # 听力检查各自在临时目录中编译，避免污染工作区。
 import sys, subprocess
-for check in ('mic','q4','transitions','listening','wav'):
+for check in ('mic','q4','transitions','listening','wav','offline','guard'):
     subprocess.run([sys.executable,'-X','utf8',f'verify_{check}.py'],check=True)
 print('PASS',flush=True)

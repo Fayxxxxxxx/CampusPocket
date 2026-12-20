@@ -135,8 +135,10 @@ final class ListeningTraining implements TrainingAudio.Listener {
     private boolean whileHeard;
     private boolean whileStopping;
     private long whileTapAt;
-    private long whileSilenceAt;
-    private int stalledSecond = -1, replayAttempts;
+    private ListeningPlaybackEnd playbackEnd = new ListeningPlaybackEnd();
+    private long whileScanAfter, whileStopTime, whileReadyTime;
+    private boolean preScanDone;
+    private int replayAttempts;
     private boolean audioInterrupted;
     private String audioProbe = "";
     private int whileTapTries;
@@ -172,8 +174,8 @@ final class ListeningTraining implements TrainingAudio.Listener {
     /** 视听视频原音频内录：空 → AUTH_WAIT → TAP_VIDEO → WAIT_END → TRANSCRIBE → DONE。 */
     private String watchCapturePhase = "";
     private long watchCaptureAt;
-    private boolean watchHeard;
-    private long watchSilenceAt;
+    private WatchPlayback watchGuard = new WatchPlayback();
+    private String watchReplayQuestion="";
     private String watchTranscript = "";
     private final Set<String> watchKeyPoints = new LinkedHashSet<>();
     private final Map<String, String> watchQuizLetters = new LinkedHashMap<>();
@@ -236,6 +238,10 @@ final class ListeningTraining implements TrainingAudio.Listener {
         unsupportedIdentity = "";
         unsupportedAt = 0;
         Log.i("CPB-L", "ListeningTraining start");
+        if (!config.ready()) { finish("请先填写文本模型的地址、密钥和模型 ID。"); return; }
+        if (!config.captureReady()) {
+            finish("云端转写配置不完整，请补齐或清空转写三栏启用离线识别。"); return;
+        }
         audio.warmUp();
         notice("正在识别听力页面…");
         schedule(0);
@@ -315,8 +321,6 @@ final class ListeningTraining implements TrainingAudio.Listener {
         wordTranscript = "";
         watchCapturePhase = "";
         watchCaptureAt = 0;
-        watchHeard = false;
-        watchSilenceAt = 0;
         watchTranscript = "";
         watchKeyPoints.clear();
         clearWatchAnswers();
@@ -349,7 +353,11 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 waitingGrant=false;
                 awaitingCaptureActivity=false;
                 monitor.resumeAfterPermission();
-                if (!"authorized".equals(signal)) { finish("未取得内录授权，未开始训练。"); return; }
+                if (!"authorized".equals(signal)) {
+                    String reason=store.prefs.getString("capture_status","");
+                    finish(waited>180000 ? "等待录制授权超时。" : (reason.isEmpty()?"未取得内录授权。":reason));
+                    return;
+                }
                 notice("录音授权完成，准备连续训练…");
                 schedule(1100);
                 return;
@@ -464,7 +472,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
         if ((page.kind == ListeningPage.Kind.HOME || (!enteredTask && page.kind != ListeningPage.Kind.OTHER))
                 && monitor.hasNextListeningRound() && !PlaybackCapture.courseAuthorized(cap.packageName)) {
             if (PlaybackCapture.running || PlaybackCapture.finishing) { finish("上一段仍在处理，未开始训练。"); return; }
-            store.prefs.edit().remove("capture_signal").apply();
+            store.prefs.edit().remove("capture_signal").remove("capture_status").apply();
             awaitingCaptureAt=clock();
             waitingGrant=awaitingCaptureActivity=true;
             try {
@@ -799,13 +807,21 @@ final class ListeningTraining implements TrainingAudio.Listener {
             handleWatchWrongRetry(cap, lines, watchRetry);
             return;
         }
-        if (watchClozeRetrySolve) {
-            handleWatchBlanks(cap, page);
+        PageModel.Line resubmit = findLine(lines, "再次提交");
+        if(resubmit!=null && !correctionVerified && !watchClozeRetrySolve
+                && (containsLine(lines,"每空限填一词") || containsLine(lines,"处填空") || hasWatchFields(cap))) {
+            resetCorrection();
+            watchClozeRetrySolve=true;
+        }
+        if(watchClozeRetrySolve) {
+            if(watchModelFuture!=null) handleWatchBlanks(cap,page);
+            else correctWatchBlanks(cap);
             return;
         }
-        PageModel.Line resubmit = findLine(lines, "再次提交");
-        if (resubmit != null && watchModelFuture == null
-                && (watchClozeWords.isEmpty() || watchClozeFilled >= watchClozeWords.size())) {
+        if(resubmit!=null && watchModelFuture==null) {
+            if(correctionVerified && !correction.verified(service.watchCorrections(cap,-1,"",""),watchClozeWords)) {
+                finish("订正内容未通过复核，未提交。");return;
+            }
             if (tap(cap, resubmit)) {
                 notice("正在再次提交视听填空…");
                 cooldown(1500);
@@ -861,10 +877,6 @@ final class ListeningTraining implements TrainingAudio.Listener {
             finish("两次订正仍有误，已暂停，保留题目供复核。");
             return;
         }
-        if (watchClozeHistory.isEmpty()) {
-            finish("视听填空被判错，但没有保存上次答案，已停止重试，避免乱猜。");
-            return;
-        }
         if (!tap(cap, retry)) {
             schedule(500);
             return;
@@ -879,34 +891,111 @@ final class ListeningTraining implements TrainingAudio.Listener {
         watchClozeFillFails = 0;
         watchClozeExtraTries = 0;
         watchClozeProbeScrolls = 0;
-        startWatchClozeRetry(lines);
+        resetCorrection();
         notice("视听填空有错，已点再试一次，正在重新核对…");
         cooldown(1500);
         schedule(900);
     }
 
-    private void startWatchClozeRetry(List<PageModel.Line> lines) {
-        int total = watchClozeHistory.size();
-        String previous = String.join(", ", watchClozeHistory);
-        int[] visibleBlanks = {0};
-        String visible = buildWatchClozePassage(lines, visibleBlanks);
-        String system = "你是英语视听填空题助手。上一次提交的视听填空答案里有错。"
-                + "请根据视频原文逐空重新核对，只输出 " + total + " 行，每行一个英文单词，"
-                + "顺序对应空1到空" + total + "，不要编号，不要解释。";
-        String prompt = watchContext() + "\n上一次按空1到空" + total + "的答案：" + previous
-                + "\n页面当前文字：\n" + visible
-                + "\n请结合视频原文找出错误并输出修正后的全部 " + total + " 个单词。";
-        startWatchModel("cloze-retry", compact(previous), system, prompt,
-                "视听填空有错，正在让模型重新核对答案…");
+    private static boolean hasWatchFields(CampusService.Capture cap) {
+        if(cap.tree!=null) for(int i=0;i<cap.tree.length();i++) {
+            JSONObject node=cap.tree.optJSONObject(i);
+            if(node!=null && "android.widget.EditText".equals(node.optString("class"))) return true;
+        }
+        return false;
     }
 
-    /**
-     * 看视频：先申请内录并启动采集，成功后再点视频播放；等 U校园 媒体播放结束（连续 10 秒没有媒体）
-     * 才停止采集、转写视频原文。转写完成前 handleWatching 不会点“下一个Task”。
-     */
+    private WatchCorrections correction;
+    private boolean correctionVerified;
+    private int correctionWrites;
+
+    private void resetCorrection() {
+        correction=null;
+        correctionVerified=false;
+        correctionWrites=0;
+        watchClozeRetryScrolls=0;
+    }
+
+    private void correctWatchBlanks(CampusService.Capture cap) {
+        WatchCorrections now=service.watchCorrections(cap,-1,"","");
+        if(now==null) {
+            if(++watchClozeProbeScrolls<=4) { schedule(500); return; }
+            finish("未确认可订正的空，保留现场，未再次提交。");
+            return;
+        }
+        if(correction==null) {
+            String passage=buildWatchClozePassage(cap.lines,new int[1]);
+            if(watchTranscript.isEmpty()) {
+                String saved=store.prefs.getString("listening_watch_transcript","");
+                if(!sameWatchMaterial(saved,passage)) {
+                    finish("订正页与保留原文不匹配，未提交旧答案。");
+                    return;
+                }
+                watchTranscript=saved;
+            }
+            correction=now;
+            watchClozeWords.clear();
+            watchClozeFilled=watchClozeFillFails=0;
+            String prompt=watchContext()+"\n当前题文（可能只显示一部分）：\n"+passage+
+                    "\n按原空号排列的当前单词："+now.values+"\n只订正原空号 "+now.numbers()+
+                    "。其他空已经判对。转写可能有同音词错误，结合上下文语法、发音和固定搭配复核。"+
+                    "不得把题文中紧邻空位的印刷词重复填入。";
+            startWatchModel("cloze-retry",now.numbers(),
+                    "按指定空号顺序只返回 "+now.targets.size()+" 行，每行一个英文单词，无编号。",prompt,
+                    "只订正原空号 "+now.numbers()+"，保留已答对的词…");
+            return;
+        }
+        if(!correction.sameLayout(now)) { finish("订正框顺序发生变化，未提交。"); return; }
+        if(correction.verified(now,watchClozeWords)) {
+            if(correction.values.equals(now.values)) { finish("订正未得到新答案，未重复提交。"); return; }
+            watchClozeHistory.clear();
+            watchClozeHistory.addAll(now.values);
+            watchClozeFilled=watchClozeWords.size();
+            watchClozeRetrySolve=false;
+            correctionVerified=true;
+            notice("已核对改动，准备再次提交…");
+            schedule(300);
+            return;
+        }
+        for(int i=0;i<now.targets.size();i++) {
+            int idx=now.targets.get(i);
+            String old=now.values.get(idx), word=watchClozeWords.get(i);
+            if(word.equalsIgnoreCase(old)) continue;
+            if(!now.visible.get(idx)) {
+                if(++watchClozeRetryScrolls>8) { finish("未找到第 "+(idx+1)+" 空，保留现场。");return; }
+                boolean down=now.visible.indexOf(true)<idx;
+                service.listeningScroll(cap,down);
+                schedule(700);
+                return;
+            }
+            if(++correctionWrites>2*now.targets.size()+1 || !old.equals(correction.values.get(idx))) {
+                finish("订正内容已变化，未覆盖当前输入。");return;
+            }
+            service.watchCorrections(cap,idx,old,word);
+            notice("正在核对第 "+(idx+1)+" 空是否写入…");
+            schedule(600);
+            return;
+        }
+        finish("未能确认订正结果，未提交。");
+    }
+
+    private long watchSilence() {
+        long last=PlaybackCapture.lastVoiceAt;
+        return last>0 ? clock()-last : -1;
+    }
+
+    private void finishWatchRecording() {
+        if(PlaybackCapture.running) service.finishCourseAudio();
+        watchCapturePhase="TRANSCRIBE";
+        watchCaptureAt=clock();
+        notice("视频播放结束，正在转写视频原文…");
+        schedule(400);
+    }
+
+    /** 采集期间仅根据目标采样、视频计时和任务进度推进，转写完成前不离开页面。 */
     private void handleWatchVideo(CampusService.Capture cap, ListeningPage page) {
         if (watchCapturePhase.isEmpty()) {
-            if (!config.speechReady()) {
+            if (!config.captureReady()) {
                 finish("转写模型未配置，无法内录视频原音频，已停止听力训练。");
                 return;
             }
@@ -917,12 +1006,10 @@ final class ListeningTraining implements TrainingAudio.Listener {
             clearWatchAnswers();
             watchTranscript = "";
             watchKeyPoints.clear();
-            watchHeard = false;
-            watchSilenceAt = 0;
             collectWatchKeyPoints(cap.lines);
             String points = store.prefs.getString("active_watch_points","");
             String saved = store.prefs.getString("listening_watch_transcript","");
-            if (!saved.isEmpty() && findLine(cap.lines,"下一个Task")!=null && !watchKeyPoints.isEmpty()
+            if (watchReplayQuestion.isEmpty() && !saved.isEmpty() && findLine(cap.lines,"下一个Task")!=null && !watchKeyPoints.isEmpty()
                     && java.util.Arrays.asList(points.split("\n")).containsAll(watchKeyPoints)) {
                 watchTranscript=saved;
                 watchCapturePhase="DONE";
@@ -969,31 +1056,11 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 finish("视频要点页面已变化，停止视频采集。");
                 return;
             }
-            if (service.campusAudioPlaying()) {
-                watchCapturePhase = "WAIT_END";
-                watchCaptureAt = clock();
-                watchHeard = true;
-                watchSilenceAt = 0;
-                notice("正在播放视频并采集原音频…");
-                schedule(1000);
-                return;
-            }
-            PageModel.Bounds center = watchVideoCenter(cap);
-            if (center != null && service.trainingTap(cap, center)) {
-                watchCapturePhase = "WAIT_END";
-                watchCaptureAt = clock();
-                watchHeard = false;
-                watchSilenceAt = 0;
-                Log.i("CPB-L", "视频播放键点击 center=" + center.x() + "," + center.y());
-                notice("正在播放视频并采集原音频…");
-                schedule(1000);
-                return;
-            }
-            if (clock() - watchCaptureAt > 60000) {
-                finish("没有找到视频播放区域，已停止听力训练。");
-                return;
-            }
-            schedule(600);
+            watchCapturePhase="WAIT_END";
+            watchCaptureAt=clock();
+            watchGuard=new WatchPlayback(!watchReplayQuestion.isEmpty());
+            notice("内录已就绪，正在确认视频播放…");
+            schedule(300);
             return;
         }
         if ("WAIT_END".equals(watchCapturePhase)) {
@@ -1009,33 +1076,41 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 schedule(250);
                 return;
             }
-            boolean playing = service.campusAudioPlaying();
-            long now = clock();
-            if (playing) {
-                if (!watchHeard) Log.i("CPB-L", "视频检测到 U校园 音频播放");
-                watchHeard = true;
-                watchSilenceAt = 0;
-                schedule(1000);
+            if (PlaybackCapture.finishing) {
+                watchCapturePhase="TRANSCRIBE";
+                watchCaptureAt=clock();
+                schedule(400);
                 return;
             }
-            if (watchHeard) {
-                if (watchSilenceAt == 0) {
-                    watchSilenceAt = now;
-                    Log.i("CPB-L", "视频检测不到播放，开始 10 秒静音确认");
-                }
-                if (now - watchSilenceAt >= 10000) {
-                    if (PlaybackCapture.running) service.finishCourseAudio();
-                    watchCapturePhase = "TRANSCRIBE";
-                    watchCaptureAt = now;
-                    notice("视频播放结束，正在停止采集并转写视频原文…");
-                    schedule(700);
+            if(!watchReplayQuestion.isEmpty() && !isWatchVideoPage(cap.lines)) {
+                finish("视频题干已变化，已暂停以免串题。");
+                return;
+            }
+            StringBuilder label=new StringBuilder();
+            for(PageModel.Line line:cap.lines) if(line.text!=null) label.append(line.text).append(' ');
+            PageModel.Line next=findLine(cap.lines,"下一个Task");
+            boolean complete=next!=null && next.enabled && !containsLine(cap.lines,"还需观看");
+            long silent=watchSilence();
+            int state=watchGuard.observe(label.toString(),complete,page.playing,clock()-watchCaptureAt,silent);
+            if(state==WatchPlayback.PLAY) {
+                PageModel.Bounds center=watchVideoCenter(cap);
+                if(!isWatchVideoPage(cap.lines) || center==null || !service.trainingTap(cap,center)) {
+                    finish("未定位到视频播放区，请检查页面后继续。");
                     return;
                 }
-            } else if (now - watchCaptureAt > 60000) {
-                finish("没有采集到视频原音频，已停止视听训练，不自动猜答案。");
+                watchCaptureAt=clock();
+                Log.i("CPB-L","已点击视频播放键，等待目标声音");
+            } else if(state==WatchPlayback.END) {
+                Log.i("CPB-L","视频已完成，目标静音毫秒="+silent);
+                finishWatchRecording();
+                return;
+            } else if(state==WatchPlayback.NO_AUDIO || state==WatchPlayback.UNCERTAIN) {
+                finish(state==WatchPlayback.NO_AUDIO ? "未采集到视频声音，请检查播放器后继续。" :
+                        "视频长时间没有声音，无法确认是否完整，已暂停作答。");
                 return;
             }
-            schedule(1000);
+            notice(silent<0 ? "等待视频开始出声…" : "正在播放视频并采集原音频…");
+            schedule(silent<0 ? 350 : 800);
             return;
         }
         if ("TRANSCRIBE".equals(watchCapturePhase)) {
@@ -1044,6 +1119,15 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 String text = store.transcript();
                 if (text == null || text.trim().isEmpty()) {
                     finish("视频原音频转写结果为空，已停止视听训练，不自动猜答案。");
+                    return;
+                }
+                if(!watchReplayQuestion.isEmpty() && !isWatchVideoPage(cap.lines)) {
+                    finish("视频题干已变化，未使用本段转写。");
+                    return;
+                }
+                if(watchReplayQuestion.startsWith("cloze:") &&
+                        !sameWatchMaterial(text,buildWatchClozePassage(cap.lines,new int[1]))) {
+                    finish("重录视频与填空段落不匹配，未填入答案。");
                     return;
                 }
                 store.prefs.edit().putString("listening_watch_transcript", text).apply();
@@ -1055,6 +1139,11 @@ final class ListeningTraining implements TrainingAudio.Listener {
                         .putString("review_answers", "").putString("review_report", "")
                         .putString("review_errors", "").apply();
                 watchCapturePhase = "DONE";
+                if(!watchReplayQuestion.isEmpty()) {
+                    watchQuizSince=0;
+                    watchReplayQuestion="";
+                    Log.i("CPB-L","视频题页重新采集成功，已复核题干");
+                }
                 Log.i("CPB-L", "视听视频原文已转写（" + text.length() + " 字）");
                 notice("视频原文已转写（" + text.length() + " 字），准备继续…");
                 schedule(400);
@@ -1087,12 +1176,29 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 || "WAIT_END".equals(watchCapturePhase) || "TRANSCRIBE".equals(watchCapturePhase);
     }
 
-    private static boolean isWatchVideoPage(List<PageModel.Line> lines) {
+    private static String firstVideoQuestion(List<PageModel.Line> lines) {
+        for(PageModel.Line row:lines) {
+            String q=compact(row.text);
+            if(q.length()>=10 && q.endsWith("?")) return q;
+        }
+        return "";
+    }
+
+    private static String clozeReplayKey(List<PageModel.Line> lines) {
+        String passage=buildWatchClozePassage(lines,new int[1]).replaceAll("[^a-zA-Z ]"," ");
+        String[] words=passage.toLowerCase(Locale.ROOT).trim().split(" +");
+        return words.length<6 ? "" : "cloze:"+String.join(" ",java.util.Arrays.copyOf(words,6));
+    }
+
+    private boolean isWatchVideoPage(List<PageModel.Line> lines) {
+        if(watchReplayQuestion.startsWith("cloze:")) return watchReplayQuestion.equals(clozeReplayKey(lines));
+        if(!watchReplayQuestion.isEmpty()) return watchReplayQuestion.equals(firstVideoQuestion(lines));
         return containsLine(lines, "根据要点") || containsLine(lines, "还需观看");
     }
 
     /** 清空视听选择题/填空题的本次作答状态，但保留视频原文和要点。 */
     private void clearWatchAnswers() {
+        resetCorrection();
         if (watchModelFuture != null) {
             watchModelFuture.cancel(true);
             watchModelFuture = null;
@@ -1127,8 +1233,6 @@ final class ListeningTraining implements TrainingAudio.Listener {
             schedule(600);
             return;
         }
-        watchHeard = false;
-        watchSilenceAt = 0;
         watchCaptureAt = clock();
         store.prefs.edit().remove("capture_signal").remove("listening_capture_result").apply();
         if (PlaybackCapture.courseAuthorized(cap.packageName)) {
@@ -1236,7 +1340,17 @@ final class ListeningTraining implements TrainingAudio.Listener {
             if (add.length()!=keys.length()) store.prefs.edit().putString("active_video_keys",add.toString()).apply();
         }
         if (watchTranscript == null || watchTranscript.trim().isEmpty()) {
-            finish("没有取得视频原音频，无法可靠作答视听选择题，已停止听力训练，不自动猜答案。");
+            String question=firstVideoQuestion(lines);
+            if(watchReplayQuestion.isEmpty() && !question.isEmpty() && containsLine(lines,"看视频")
+                    && containsLine(lines,"选出正确答案") && WatchPlayback.atStart(quiz.toString())
+                    && watchVideoCenter(cap)!=null && !page.playing) {
+                watchReplayQuestion=question;
+                watchCapturePhase="";
+                recovery("原文缺失，正在从选择题页重新采集本题视频");
+                handleWatchVideo(cap,page);
+                return;
+            }
+            finish("没有取得本题视频原文，请将本页视频归零并露出第一题后选「仅续答本轮」。");
             return;
         }
         if (watchModelFuture != null) {
@@ -1470,7 +1584,18 @@ final class ListeningTraining implements TrainingAudio.Listener {
             }
         }
         if (watchTranscript == null || watchTranscript.trim().isEmpty()) {
-            finish("没有取得视频原音频，无法可靠完成视听填空，已停止听力训练，不自动猜答案。");
+            StringBuilder label=new StringBuilder();
+            for(PageModel.Line row:lines) if(row.text!=null) label.append(row.text).append(' ');
+            String key=clozeReplayKey(lines);
+            if(watchReplayQuestion.isEmpty() && !key.isEmpty() && containsLine(lines,"看视频")
+                    && WatchPlayback.atStart(label.toString()) && watchVideoCenter(cap)!=null && !page.playing) {
+                watchReplayQuestion=key;
+                watchCapturePhase="";
+                recovery("原文缺失，正在从填空页重新采集本题视频");
+                handleWatchVideo(cap,page);
+                return;
+            }
+            finish("没有取得本题视频原文，请将填空页顶部视频归零后选「仅续答本轮」。");
             return;
         }
         if (watchModelFuture != null) {
@@ -1500,7 +1625,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 return;
             }
             int expected = extra ? watchClozeExtraRemaining
-                    : retry ? watchClozeHistory.size() : watchClozeTotal;
+                    : retry ? correction.targets.size() : watchClozeTotal;
             List<String> words = parseWatchWords(reply, expected);
             if (words.size() < expected) {
                 finish("模型没有给出完整的视听填空答案，已停止听力训练，不自动猜答案。");
@@ -1509,8 +1634,9 @@ final class ListeningTraining implements TrainingAudio.Listener {
             watchClozeWords.clear();
             for (int i = 0; i < expected; i++) watchClozeWords.add(words.get(i));
             if (retry) {
-                watchClozeHistory.clear();
-                watchClozeHistory.addAll(watchClozeWords);
+                notice("已得到订正词，正在按原空号核对…");
+                schedule(300);
+                return;
             } else if (extra) {
                 watchClozeHistory.addAll(watchClozeWords);
             } else {
@@ -1530,14 +1656,6 @@ final class ListeningTraining implements TrainingAudio.Listener {
             Log.i("CPB-L", "已获取填空答案，空数=" + expected);
             notice("已得到 " + expected + " 个填空答案，开始写入…");
             schedule(300);
-            return;
-        }
-        if (watchClozeRetrySolve && !watchClozeWords.isEmpty()
-                && watchClozeRetryScrolls < 2) {
-            service.listeningScroll(cap, false);
-            watchClozeRetryScrolls++;
-            notice("正在回到填空页顶部重新核对…");
-            schedule(500);
             return;
         }
         if (!watchClozeWords.isEmpty() && watchClozeFilled < watchClozeWords.size()) {
@@ -1565,12 +1683,6 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 return;
             }
             schedule(500);
-            return;
-        }
-        if (watchClozeRetrySolve && !watchClozeWords.isEmpty()
-                && watchClozeFilled >= watchClozeWords.size()) {
-            watchClozeRetrySolve = false;
-            schedule(250);
             return;
         }
         int remaining = watchFillRemaining(lines);
@@ -1601,7 +1713,8 @@ final class ListeningTraining implements TrainingAudio.Listener {
         }
         watchClozePassage = passage;
         watchClozeExtraRemaining = count;
-        String system = "根据视频原文和题干语法还原标记处的单词。每个空填一个英文单词。已印在空前后的词不要重复填。"
+        String system = "根据视频原文和完整题干语法还原标记处的单词。每空一个英文单词，不能重复紧邻空位的印刷词。"
+                + "转写可能有近音错误，优先核对空前后词、固定搭配和语义，特别检查短动词。"
                 + "只返回可见空号 " + visible + " 的答案，按出现顺序输出 " + count + " 行，每行一个词，无编号。";
         Log.i("CPB-L", "视听填空可见空号 " + visible + "，剩余 " + remaining);
         startWatchModel("cloze-extra", compact(passage), system,
@@ -2156,6 +2269,46 @@ final class ListeningTraining implements TrainingAudio.Listener {
         return current.size()>=2 && full.containsAll(current);
     }
 
+    private void resetWhileScan() {
+        whileQuestions.clear();
+        whileAnswers.clear();
+        whileSelected.clear();
+        whileScrolls=whileBack=whileAnswerScrolls=expectedWhile=scanRepairs=0;
+        whileScanPrev="";
+        whileScanAfter=0;
+        preScanDone=false;
+    }
+
+    boolean canStopWhileSegment() {
+        return active && PlaybackCapture.running && (("WAIT_TRANSCRIBE".equals(whilePhase) && !whileStopping)
+                || "WAIT_END".equals(watchCapturePhase));
+    }
+
+    void endWhileManually() {
+        if(!canStopWhileSegment()) return;
+        if("WAIT_END".equals(watchCapturePhase)) {
+            if(watchGuard.manual(clock()-watchCaptureAt,watchSilence())) finishWatchRecording();
+            else notice("视频未播完或尚未采到声音，继续等待…");
+            return;
+        }
+        long now=clock();
+        if(!playbackEnd.canFinishManually(now,now-whileTapAt,PlaybackCapture.lastVoiceAt)) {
+            notice("音频未结束或尚未采到声音，继续等待…");
+            return;
+        }
+        stopWhileSegment();
+    }
+
+    private void stopWhileSegment() {
+        whileHeard=false;
+        whileStopping=true;
+        whileStopTime=whileAuthAt=clock();
+        resetWhileScan();
+        if(PlaybackCapture.running) service.finishCourseAudio();
+        notice("播放结束，正在转写并扫描选项…");
+        schedule(180);
+    }
+
     private void handleWhile(CampusService.Capture cap, ListeningPage page) {
         if (containsLine(cap.lines, "While-watching") || containsLine(cap.lines, "看视频，")) {
             handleWatching(cap, page);
@@ -2202,7 +2355,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 finish("缺少听力开头，未提交答案。请回 U听力首页点继续训练，等进度归零再开始。");
                 return;
             }
-            if (!config.speechReady()) {
+            if (!config.captureReady()) {
                 whileFallback("转写模型不可用");
                 return;
             }
@@ -2322,7 +2475,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             whilePhase = "WAIT_TRANSCRIBE";
             whileAuthAt = clock();
             whileTapAt = clock();
-            whileSilenceAt = 0;
+            playbackEnd=new ListeningPlaybackEnd();
             notice("正在播放并采集听力…");
             schedule(700);
             return;
@@ -2340,73 +2493,58 @@ final class ListeningTraining implements TrainingAudio.Listener {
                         .remove("while_resume_fingerprint").apply();
                 if (!monitor.hasNextListeningRound() && PlaybackCapture.courseActive()) PlaybackCapture.closeCourse();
                 whileTranscript = text;
-                whileQuestions.clear();
-                whileAnswers.clear();
-                whileSelected.clear();
-                whileScrolls = 0;
-                whileScanPrev = "";
-                whileBack = 0;
-                whileAnswerScrolls = 0;
+                whileReadyTime=clock();
+                if(!whileStopping) resetWhileScan();
                 whilePhase = "SCAN";
-                notice("听力原文已转写（" + text.length() + " 字），正在扫描题目…");
-                schedule(300);
+                Log.i("CPB-L","While 转写完成，结束后毫秒="+(whileStopTime==0?-1:whileReadyTime-whileStopTime)+" 已预扫题数="+whileQuestions.size());
+                notice("转写完成，正在核对全部题目…");
+                schedule(Math.max(150,whileScanAfter-clock()));
                 return;
             }
             if ("error".equals(signal) || "cancel".equals(signal)) {
                 whileFallback("听力采集失败：" + store.prefs.getString("capture_status", ""));
                 return;
             }
+            if(!whileStopping && PlaybackCapture.finishing) {
+                whileStopping=true;
+                whileStopTime=whileAuthAt=clock();
+                resetWhileScan();
+            }
             if (!whileStopping) {
-                boolean playing = service.campusAudioPlaying() || page.playing;
-                long now = clock();
-                if (playing) {
-                    if (!whileHeard) Log.i("CPB-L", "While 检测到 U校园 音频播放");
-                    if (whileSilenceAt != 0) Log.i("CPB-L", "While 音频恢复，继续采集");
-                    whileHeard = true;
-                    whileSilenceAt = 0;
-                    stalledSecond=-1;
-                } else if (whileHeard) {
-                    // 长对话中间可能有停顿或媒体状态抖动；必须连续 10 秒检测不到播放才认定播完。
-                    if (whileSilenceAt == 0) {
-                        whileSilenceAt = now;
-                        Log.i("CPB-L", "While 检测不到播放，开始 10 秒静音确认");
-                    }
-                    StringBuilder player=new StringBuilder();
-                    for (PageModel.Line line:cap.lines) if(line.text!=null) player.append(line.text);
+                boolean media=service.campusAudioPlaying();
+                long now=clock();
+                StringBuilder player=new StringBuilder();
+                for(PageModel.Line line:cap.lines) if(line.text!=null) player.append(line.text);
+                int state=playbackEnd.observe(player.toString(),now,now-whileTapAt,
+                        PlaybackCapture.lastVoiceAt,page.playing,media);
+                if(state==ListeningPlaybackEnd.END) {
+                    Log.i("CPB-L","While 判断结束，系统播放="+media+" 静音毫秒="+(now-PlaybackCapture.lastVoiceAt));
+                    stopWhileSegment();
+                    return;
+                }
+                if(state==ListeningPlaybackEnd.UNKNOWN) {
+                    whileFallback("播放状态与已录时长不符，请从 U听力首页继续训练");
+                    return;
+                }
+                if(state==ListeningPlaybackEnd.STALLED) {
                     int pos=pausedSecond(player.toString());
-                    if(pos>=0 && pos!=stalledSecond) {
-                        stalledSecond=pos;
-                        whileSilenceAt=now;
-                    }
-                    if (now - whileSilenceAt >= 10000) {
-                        if(pos>=0) {
-                            if(PlaybackCapture.lastVoiceAt>now-3500) { schedule(750); return; }
-                            if(!PlaybackCapture.running || !audioInterrupted || replayAttempts>=1
-                                    || !matchingProbe(audioProbe,currentAudioProbe(cap))) {
-                                whileFallback("播放中断于第"+pos+"秒。请从 U听力首页继续训练");
-                                return;
-                            }
-                            PageModel.Bounds play=whilePlayButton(cap);
-                            if(play==null || !service.trainingTap(cap,play)) {
-                                whileFallback("未定位到续播按钮");
-                                return;
-                            }
-                            replayAttempts++;
-                            whileSilenceAt=now;
-                            recovery("录音未断，继续播放第"+pos+"秒后的听力");
-                            schedule(1100);
-                            return;
-                        }
-                        whileHeard = false;
-                        whileStopping = true;
-                        whileAuthAt=clock();
-                        if (PlaybackCapture.running) service.finishCourseAudio();
-                        Log.i("CPB-L", "While 连续 10 秒检测不到播放，停止采集");
-                        notice("播放已结束，正在停止采集并转写…");
-                        schedule(700);
+                    if(!PlaybackCapture.running || !audioInterrupted || replayAttempts>=1
+                            || !matchingProbe(audioProbe,currentAudioProbe(cap))) {
+                        whileFallback("播放中断于第"+pos+"秒。请从 U听力首页继续训练");
                         return;
                     }
-                } else {
+                    PageModel.Bounds play=whilePlayButton(cap);
+                    if(play==null || !service.trainingTap(cap,play)) { whileFallback("未定位到续播按钮");return; }
+                    replayAttempts++;
+                    playbackEnd.resumed(now);
+                    recovery("录音未断，继续播放第"+pos+"秒后的听力");
+                    schedule(1100);
+                    return;
+                }
+                if(PlaybackCapture.voiceCaptured() || page.playing || elapsedSeconds(player.toString())>0) {
+                    if(!whileHeard) Log.i("CPB-L","While 已检测到目标音频或播放进度");
+                    whileHeard=true;
+                } else if(!whileHeard) {
                     // 点播放后没有媒体信号：先确认采集还在，再安全重试一次播放键，仍不行就快速失败。
                     // 单次听力音频只能用一次，不能为了等它起来盲等几分钟，也不能在无采集时乱点播放。
                     if (!PlaybackCapture.running && !PlaybackCapture.finishing) {
@@ -2446,8 +2584,21 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 whileFallback("等待听力转写超时");
                 return;
             }
-            notice("播放已结束，正在转写…");
-            schedule(700);
+            // 转写与扫题并行，原文返回后仍须按题号和 A-D 完整性复核。
+            if(!preScanDone && clock()>=whileScanAfter) {
+                mergeWhileQuestions(cap.lines);
+                android.util.DisplayMetrics dm=service.getResources().getDisplayMetrics();
+                expectedWhile=Math.max(expectedWhile,ListeningQuestionCheck.expected(cap.lines,dm.widthPixels,dm.heightPixels,""));
+                preScanDone=page.bottom || whileScrolls>=10
+                        || (!whileScanPrev.isEmpty() && page.identity.equals(whileScanPrev));
+                if(!preScanDone && service.listeningScroll(cap,true)) {
+                    whileScanPrev=page.identity;
+                    whileScrolls++;
+                    whileScanAfter=clock()+670;
+                } else preScanDone=true;
+            }
+            notice("正在转写，已读取 "+whileQuestions.size()+" 题…");
+            schedule(250);
             return;
         }
         if ("SCAN".equals(whilePhase)) {
@@ -2580,6 +2731,8 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 }
             }
             whileSelected.clear();
+            if(whileStopTime>0) Log.i("CPB-L","While 耗时毫秒 停录至答案="+(clock()-whileStopTime)
+                    +" 转写后="+(clock()-whileReadyTime)+" 模型="+(clock()-whileAskAt));
             whileBack = whileScrolls + 1;
             whileAnswerScrolls = 0;
             whileRetryUps = 0;
@@ -3097,7 +3250,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
     }
 
     private void handleHome(CampusService.Capture cap, ListeningPage page) {
-        if (!config.speechReady() || !config.ready()) { finish("请先在 API 与语音配置文本和转写服务。"); return; }
+        if (!config.captureReady() || !config.ready()) { finish("请先在 API 与语音配置文本和转写服务。"); return; }
         PageModel.Line start = findLine(cap.lines, "继续训练");
         if (start == null) start = findLine(cap.lines, "开始训练");
         if (start != null) {
@@ -3381,7 +3534,8 @@ final class ListeningTraining implements TrainingAudio.Listener {
 
     private boolean waitingGrant, enteredTask;
     boolean pauseForQuality;
-    private long reportSeenAt, generatingSince, completedTapAt;
+    private long reportSeenAt, generatingSince, completedTapAt, lastViewReport;
+    private int reportOpens;
     private int completedTaps;
     boolean returnedHome;
     boolean reportComplete;
@@ -3430,14 +3584,27 @@ final class ListeningTraining implements TrainingAudio.Listener {
         String result = summary.toString().trim();
         boolean complete = result.contains("AI评分") && result.contains("Pre-")
                 && result.contains("While-") && result.matches(".*Post-\\w+\\s+\\d+(?:\\.\\d+)?\\s*/\\s*\\d+.*");
-        if (!complete && clock()-reportSeenAt < 5500) {
-            schedule(400);
+        if(!complete) {
+            PageModel.Line view=findLine(cap.lines,"查看训练报告");
+            if(view==null) view=findLine(cap.lines,"查看报告");
+            if(view!=null && view.enabled && reportOpens<2 && clock()-lastViewReport>6500 && tap(cap,view)) {
+                reportOpens++;
+                lastViewReport=clock();
+                reportSeenAt=lastViewReport;
+                notice("正在打开训练报告，核对分项成绩…");
+                schedule(1000);
+                return;
+            }
+            if(clock()-reportSeenAt>25000) {
+                finish("未读齐训练报告，已停留在当前页，未重复提交。");
+                return;
+            }
+            schedule(500);
             return;
         }
         if (page.back != null) {
             if (tap(cap, page.back)) {
-                if (complete) saveReport(result);
-                else Log.i("CPB-L", "等待完整报告，当前为过渡页 " + result);
+                saveReport(result);
                 notice("训练报告已完成，正在返回 U听力首页…");
                 finishReason = "一轮训练已完成，已返回 U听力首页。";
                 finishAt = clock() + 2500;
@@ -3667,7 +3834,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             schedule(500);
             return;
         }
-        if (!config.speechReady()) {
+        if (!config.captureReady()) {
             fallbackWord(cap, page, "转写模型不可用");
             return;
         }
@@ -3676,7 +3843,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             schedule(600);
             return;
         }
-        store.prefs.edit().remove("capture_signal").apply();
+        store.prefs.edit().remove("capture_signal").remove("capture_status").apply();
         if (PlaybackCapture.courseAuthorized(cap.packageName)) {
             service.startService(new Intent(service, PlaybackCapture.class).setAction("course_next")
                     .putExtra(CampusApp.EXTRA_PACKAGE, cap.packageName).putExtra("duration", -1));
