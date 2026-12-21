@@ -5,6 +5,57 @@ tests="""package dev.campuspocket.app;
 class GuardTest{
     static String timer(String s){ return s+" / 02:56"; }
     public static void main(String[] args){
+        ListeningRoundGate a=new ListeningRoundGate();
+        assert a.report(0)==4;
+        assert !a.ready("继续训练",0,true);
+        assert !a.ready("继续训练",250,true);
+        assert !a.ready("开始训练",2000,true);
+        assert a.ready("开始训练",4600,true);
+        a.entered();
+        assert !a.canSave() && a.report(7150)==2;
+        a.back(7200);
+        assert a.report(7600)==3;
+        assert !a.ready("",8000,true);
+        assert !a.ready("开始训练",8100,true);
+        assert a.ready("开始训练",11600,true);
+        a.entered();
+        a.activity();
+        assert a.canSave() && a.report(12000)==1;
+        a.saved();
+        assert !a.canSave() && a.report(12100)==4;
+        ListeningRoundGate b=new ListeningRoundGate();
+        b.activity();
+        assert b.report(12900)==1 && b.canSave();
+        ListeningRoundGate c=new ListeningRoundGate();
+        for(int n=0;n<2;n++){
+            c.entered();
+            assert c.report(13000)==2;
+            c.back(13010);
+            c.ready("开始训练",13060,true);
+        }
+        c.entered();
+        assert c.report(25000)==4 && !c.canSave();
+        ListeningRoundGate e=new ListeningRoundGate();
+        e.entered();
+        e.back(100);
+        assert e.report(12100)==4;
+        System.out.println("PASS consecutive rounds / stale reports / return timeout");
+        ListeningRoundGate.ReportExit exit=new ListeningRoundGate.ReportExit("u",3,"98",1000);
+        assert exit.retry("u",3,"98",1700)==0;
+        assert exit.retry("u",3,"98",3499)==0;
+        assert exit.retry("u",3,"98",3500)==1;
+        assert exit.retry("u",3,"98",4000)==0;
+        assert exit.retry("u",3,"98",6999)==0;
+        assert exit.retry("other",3,"98",7000)==0;
+        assert exit.retry("u",4,"98",7500)==0;
+        assert exit.retry("u",3,"99",8000)==0;
+        assert exit.retry(null,-1,"",8500)==0;
+        assert exit.retry("u",3,"98",9000)==0;
+        assert exit.retry("u",3,"98",9500)==2;
+        assert exit.retry("u",3,"98",13000)==0;
+        assert exit.retry("u",3,"98",13500)==0;
+        assert !a.canSave();
+        System.out.println("PASS report exit / stable page / bounded retries / single save");
         ListeningPlaybackEnd g=new ListeningPlaybackEnd();
         assert g.observe(timer("00:00"),500,500,0,false,true)==0;
         assert g.observe(timer("00:54"),54000,54000,53999,true,true)==0;
@@ -81,11 +132,17 @@ class GuardTest{
         after.targets.remove(1);
         assert !before.sameLayout(after);
         assert !new WatchCorrections().valid();
-        System.out.println("PASS 45 playback guard / 11 correction");
+        assert !ReviewScope.matches("While-listening 15 / 60","视听原文 ABC",true);
+        assert !ReviewScope.matches("While-watching 60 / 60","听力材料 XYZ",true);
+        assert !ReviewScope.matches("While-listening 15 / 60","听力材料 ABC",false);
+        assert !ReviewScope.matches("","",true);
+        assert ReviewScope.matches("While-listening 60 / 60","听力材料 ABC",true);
+        assert ReviewScope.matches("While-watching 60 / 60","视听原文 ABC",true);
+        System.out.println("PASS 45 playback guard / 11 correction / 6 review");
     }
 }"""
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'GuardTest.java'
  p.write_text(tests,'utf8')
- subprocess.run(['javac','-encoding','utf8','-d',d,str(j/'ListeningPlaybackEnd.java'),str(j/'WatchPlayback.java'),str(j/'WatchCorrections.java'),str(p)],check=True)
+ subprocess.run(['javac','-encoding','utf8','-d',d,str(j/'ListeningPlaybackEnd.java'),str(j/'WatchPlayback.java'),str(j/'WatchCorrections.java'),str(j/'ReviewScope.java'),str(j/'ListeningRoundGate.java'),str(p)],check=True)
  subprocess.run(['java','-ea','-cp',d,'dev.campuspocket.app.GuardTest'],check=True)

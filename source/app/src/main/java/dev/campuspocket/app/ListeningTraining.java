@@ -86,6 +86,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
     private long cooldownUntil;
     private String finishReason = "";
     private long finishAt;
+    private ListeningRoundGate.ReportExit reportExit;
     private long missingSince;
     private int beforeGapWindow = -1;
     private int pendingWindow = -1;
@@ -331,18 +332,23 @@ final class ListeningTraining implements TrainingAudio.Listener {
         long now = clock();
         if (finishAt > 0) {
             CampusService.Capture current = service.capture(true);
-            if (current != null && ListeningPage.read(current.lines).kind == ListeningPage.Kind.HOME) {
+            ListeningPage visible = current == null ? null : ListeningPage.read(current.lines);
+            if (visible != null && visible.kind == ListeningPage.Kind.HOME) {
                 returnedHome = reportComplete;
                 finish(reportComplete ? finishReason : "已回首页，报告分项不全，本轮不计入连续训练。");
-            } else if (current != null && !reportComplete && now >= finishAt
-                    && ListeningPage.read(current.lines).kind == ListeningPage.Kind.REPORT
-                    && containsLine(current.lines, "AI评分")) {
-                finishAt = 0;
-                reportSeenAt = 0;
-                schedule(300);
             } else if (now - finishAt > 12000) {
                 finish("已记录报告，未检测到听力首页，暂停续跑。");
-            } else schedule(500);
+            } else {
+                boolean eligible = reportComplete && visible != null && visible.kind == ListeningPage.Kind.REPORT
+                        && !current.page.blocked && visible.back != null && visible.back.enabled;
+                int attempt = reportExit.retry(eligible ? current.packageName : null, eligible ? current.window : -1,
+                        eligible ? reportSummary(current) : "", now);
+                if (attempt > 0) {
+                    boolean sent = attempt == 1 ? service.trainingClick(current, visible.back) : tap(current, visible.back);
+                    recovery("仍在同一训练报告，重试返回首页 " + attempt + "/2，已发送=" + sent);
+                }
+                schedule(500);
+            }
             return;
         }
         if (awaitingCaptureActivity) {
@@ -432,6 +438,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             micRetries=0;
             lastSpeechDoneAt=0;
             audio.play(true);
+            roundGate.activity();
             notice("正在朗读…");
             schedule(380);
             return;
@@ -932,6 +939,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                     return;
                 }
                 watchTranscript=saved;
+                if(!reviewLinked) linkReview("视听原文\n"+saved,"中断后续答\n");
             }
             correction=now;
             watchClozeWords.clear();
@@ -1012,6 +1020,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             if (watchReplayQuestion.isEmpty() && !saved.isEmpty() && findLine(cap.lines,"下一个Task")!=null && !watchKeyPoints.isEmpty()
                     && java.util.Arrays.asList(points.split("\n")).containsAll(watchKeyPoints)) {
                 watchTranscript=saved;
+                if(!reviewLinked) linkReview("视听原文\n"+saved,"中断后续答\n");
                 watchCapturePhase="DONE";
                 recovery("视频要点吻合，已恢复转写");
                 schedule(350);
@@ -1135,9 +1144,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                 watchTranscript = text;
                 store.prefs.edit().putString("active_watch_points",String.join("\n",watchKeyPoints))
                         .remove("active_video_keys").apply();
-                store.prefs.edit().putString("review_material", "视听原文\n" + text)
-                        .putString("review_answers", "").putString("review_report", "")
-                        .putString("review_errors", "").apply();
+                linkReview("视听原文\n"+text,"");
                 watchCapturePhase = "DONE";
                 if(!watchReplayQuestion.isEmpty()) {
                     watchQuizSince=0;
@@ -1326,6 +1333,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             for (String key:keys.split("\n")) if (key.length()>=10 && visible.contains(key)) matched=true;
             if (matched && !saved.isEmpty()) {
                 watchTranscript=saved;
+                if(!reviewLinked) linkReview("视听原文\n"+saved,"中断后续答\n");
                 watchCapturePhase="DONE";
                 recovery("视听题干吻合，恢复本轮原文");
             }
@@ -1431,6 +1439,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             }
             if (tap(cap, chosen.line)) {
                 watchQuizTapped.add(next.key);
+                roundGate.activity();
                 appendWatchReview(next.question + "\n" + letter + ". " + chosen.text);
                 watchQuizDownScrolls = 0;
                 Log.i("CPB-L", "已点击视听选项");
@@ -1577,9 +1586,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             if (sameWatchMaterial(saved, buildWatchClozePassage(lines, new int[1]))) {
                 watchTranscript = saved;
                 watchCapturePhase = "DONE";
-                store.prefs.edit().putString("review_material", "视听原文\n" + saved)
-                        .putString("review_answers", "中断后续答\n").putString("review_report", "")
-                        .putString("review_errors", "").apply();
+                linkReview("视听原文\n"+saved,"中断后续答\n");
                 Log.i("CPB-L", "视听续答：题文匹配，只补空白项");
             }
         }
@@ -1665,6 +1672,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                     : service.fillEditableAt(cap, watchClozeFilled, word) > 0;
             if (filled) {
                 watchClozeFilled++;
+                roundGate.activity();
                 watchClozeFillFails = 0;
                 Log.i("CPB-L", "视听填空已填第 " + watchClozeFilled + " 空");
                 notice("正在填写视频填空（" + watchClozeFilled + "/" + watchClozeWords.size() + "）…");
@@ -2671,8 +2679,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             final String system = "你是英语听力答题助手。只输出题号和答案字母，缺少依据时只输出 UNKNOWN。";
             final String prompt = whilePrompt() + (answerRechecks > 0
                     ? "\n上次答案未通过完整性检查。重新定位每道题的问句，逐题核对说话人和时间，再输出所有答案。缺少证据仍输出 UNKNOWN。" : "");
-            store.prefs.edit().putString("review_material", whileMaterial())
-                    .putString("review_answers", "").putString("review_report", "").putString("review_errors", "").apply();
+            linkReview(whileMaterial(),"");
             final Store.Config cfg = config;
             boolean check = store.prefs.getBoolean("last_percent_listening_check",false);
             whileAnswerFuture = ModelClient.WORK.submit(() -> {
@@ -2785,6 +2792,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
                     if (selected == null) uncheckedChoices.add(number);
                     else uncheckedChoices.remove(number);
                     whileSelected.add(number);
+                    roundGate.activity();
                     verifyAttempts = 0;
                 }
                 whilePhase = "ANSWER";
@@ -3097,6 +3105,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
     }
 
     private void handlePost(CampusService.Capture cap, ListeningPage page) {
+        beginPostReview();
         List<PageModel.Line> lines = cap.lines;
         for (int i = 0; i + 1 < lines.size(); i++) {
             String title = compact(lines.get(i).text);
@@ -3211,6 +3220,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             if (completedTaps >= 2) { finish("两次请求均未出现报告，暂停避免重复提交。"); return; }
             if (tap(cap, finishButton)) {
                 completedTapAt = clock();
+                roundGate.activity();
                 completedTaps++;
                 notice("正在完成本次训练…");
                 cooldown(1800);
@@ -3249,12 +3259,21 @@ final class ListeningTraining implements TrainingAudio.Listener {
         schedule(600);
     }
 
+    private final ListeningRoundGate roundGate=new ListeningRoundGate();
+
     private void handleHome(CampusService.Capture cap, ListeningPage page) {
         if (!config.captureReady() || !config.ready()) { finish("请先在 API 与语音配置文本和转写服务。"); return; }
         PageModel.Line start = findLine(cap.lines, "继续训练");
         if (start == null) start = findLine(cap.lines, "开始训练");
+        String label=start!=null && start.enabled ? start.text : "";
+        if(!roundGate.ready(label,clock(),monitor.continuingRound())) {
+            notice("等待首页训练入口刷新…");
+            schedule(400);
+            return;
+        }
         if (start != null) {
             if (tap(cap, start)) {
+                roundGate.entered();
                 clearSpeech();
                 postRecordKey = "";
                 postRecordStage = "";
@@ -3519,6 +3538,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
             if (completedTaps >= 2) { finish("两次请求均未出现报告，暂停避免重复提交。"); return; }
             if (tap(cap, page.done)) {
                 completedTapAt = clock();
+                roundGate.activity();
                 completedTaps++;
                 notice("正在完成本次训练…");
                 cooldown(2000);
@@ -3533,6 +3553,22 @@ final class ListeningTraining implements TrainingAudio.Listener {
     }
 
     private boolean waitingGrant, enteredTask;
+    private boolean reviewLinked, postReviewStarted;
+
+    // 续答时可能直接进入 Post，不能把前一轮答案挂在本次错题下。
+    private void linkReview(String material,String answers) {
+        reviewLinked=true;
+        store.prefs.edit().putBoolean("review_linked",true)
+                .putString("review_material",material).putString("review_answers",answers)
+                .putString("review_report","").putString("review_errors","").apply();
+    }
+
+    private void beginPostReview() {
+        if(postReviewStarted) return;
+        postReviewStarted=true;
+        if(!reviewLinked) store.prefs.edit().putBoolean("review_linked",false)
+                .putString("review_report","").putString("review_errors","").apply();
+    }
     boolean pauseForQuality;
     private long reportSeenAt, generatingSince, completedTapAt, lastViewReport;
     private int reportOpens;
@@ -3545,6 +3581,9 @@ final class ListeningTraining implements TrainingAudio.Listener {
 
     // 题型间计分方式不同，只比较同类 While 的得分率。
     private void saveReport(String result) {
+        if(!roundGate.canSave()) return;
+        roundGate.saved();
+        beginPostReview();
         Matcher mark = Pattern.compile("While-(watching|listening)\\s+(\\d+(?:\\.\\d+)?)\\s*/\\s*(\\d+(?:\\.\\d+)?)").matcher(result);
         if (mark.find() && result.contains("Post-") && result.contains("Pre-")) {
             double full = Double.parseDouble(mark.group(3)), earned = Double.parseDouble(mark.group(2));
@@ -3573,15 +3612,19 @@ final class ListeningTraining implements TrainingAudio.Listener {
         if (reportComplete) store.prefs.edit().remove("while_resume_fingerprint").remove("active_video_keys").remove("active_watch_points").apply();
         Log.i("CPB-L", "报告分项 " + result + " " + qualityNote);
     }
-    private void handleReport(CampusService.Capture cap, ListeningPage page) {
-        if (reportSeenAt == 0) reportSeenAt = clock();
+    private static String reportSummary(CampusService.Capture cap) {
         StringBuilder summary = new StringBuilder();
         for (PageModel.Line line : cap.lines) {
             String t = line.text == null ? "" : line.text.trim();
             if (t.matches("(?i)(Pre|While|Post)-(listening|watching)|[0-9./分题 ]+|AI评分")) summary.append(t).append(' ');
             if (t.contains("本次训练表现")) break;
         }
-        String result = summary.toString().trim();
+        return summary.toString().trim();
+    }
+
+    private void handleReport(CampusService.Capture cap, ListeningPage page) {
+        if (reportSeenAt == 0) reportSeenAt = clock();
+        String result = reportSummary(cap);
         boolean complete = result.contains("AI评分") && result.contains("Pre-")
                 && result.contains("While-") && result.matches(".*Post-\\w+\\s+\\d+(?:\\.\\d+)?\\s*/\\s*\\d+.*");
         if(!complete) {
@@ -3602,21 +3645,31 @@ final class ListeningTraining implements TrainingAudio.Listener {
             schedule(500);
             return;
         }
-        if (page.back != null) {
-            if (tap(cap, page.back)) {
-                saveReport(result);
-                notice("训练报告已完成，正在返回 U听力首页…");
-                finishReason = "一轮训练已完成，已返回 U听力首页。";
-                finishAt = clock() + 2500;
-                cooldown(5000);
-                schedule(700);
-            } else {
-                schedule(500);
+        int decision=roundGate.report(clock());
+        if(decision!=ListeningRoundGate.ACCEPT) {
+            if(decision==ListeningRoundGate.WAIT) { schedule(450); return; }
+            if(decision==ListeningRoundGate.BACK && page.back!=null && tap(cap,page.back)) {
+                roundGate.back(clock());
+                reportSeenAt=lastViewReport=0;
+                reportOpens=0;
+                enteredTask=false;
+                recovery("未做新题就打开了报告，不计轮次，返回首页等待刷新");
+                cooldown(1000);
+                schedule(1100);
+                return;
             }
+            finish("未检测到本轮练习，未计入旧报告，已暂停。");
             return;
         }
-        notice("训练报告页面…");
-        schedule(600);
+        // 先保存一次，再等首页出现。点击成功仅代表已发送，不能证明页面已切换。
+        saveReport(result);
+        finishReason = "一轮训练已完成，已返回 U听力首页。";
+        long now = clock();
+        reportExit = new ListeningRoundGate.ReportExit(cap.packageName, cap.window, result, now);
+        finishAt = now + 2500;
+        boolean sent = page.back != null && page.back.enabled && tap(cap, page.back);
+        notice(sent ? "训练报告已完成，正在返回 U听力首页…" : "成绩已记录，等待报告页返回按钮就绪…");
+        schedule(700);
     }
 
     /** 找 While 页面底部的播放按钮：优先可点击的空控件，也接受不可点击的圆形图像节点，最后才按屏幕 90% 高度兜底。 */
@@ -4160,6 +4213,10 @@ final class ListeningTraining implements TrainingAudio.Listener {
             }
         }
         return best;
+    }
+
+    @Override public void playbackRecovery(String detail) {
+        if(active) notice(detail);
     }
 
     @Override public void ready(int durationMs) {

@@ -28,6 +28,7 @@ final class USpeakingMonitor {
     private final Handler ui;
     private final OverlayWindow overlay;
     private final Store store;
+    private String voiceLabel="";
     private final USpeakingEngine engine = new USpeakingEngine();
     private final USpeakingReadout.Progress playbackProgress = new USpeakingReadout.Progress();
     private final Runnable read = this::refresh;
@@ -231,10 +232,12 @@ final class USpeakingMonitor {
 
     private void renderOverlay() {
         if (expanded) {
+            Store.Voice selected=store.voice();
+            voiceLabel=selected.key.isEmpty() ? "系统英语" : (selected.id.isEmpty() ? "云端预置音色" : "个人音色");
             LinearLayout panel = Ui.card(service);
             panel.setElevation(Ui.dp(service, 8));
             LinearLayout heading = Ui.row(service);
-            TextView title = Ui.text(service, "U听说监测", 19, Ui.INK, true);
+            TextView title = Ui.text(service, TrainingEdition.label(service)+" · U听说监测", 17, Ui.INK, true);
             title.setMinHeight(Ui.dp(service, 44));
             title.setGravity(android.view.Gravity.CENTER_VERTICAL);
             overlay.dragHandle(title, false);
@@ -326,7 +329,7 @@ final class USpeakingMonitor {
         if (training != null) title = title + " · 运行中";
         if (listening != null) title = "听力 " + progressText();
         if (capsule != null) {
-            update(capsule, title);
+            update(capsule, TrainingEdition.label(service)+" · "+title);
             String brief = listening != null ? listeningNote
                     : (training != null || !followNote.isEmpty() ? followNote : snapshot.state());
             update(caption, brief + (autoSample ? " · 采样" : ""));
@@ -342,6 +345,7 @@ final class USpeakingMonitor {
                 : snapshot.scope == USpeakingEngine.Scope.ENTRY ? "已见 U听说入口" : "模块待确认";
         StringBuilder text = new StringBuilder(title).append(" · ").append(flags).append("\n").append(snapshot.state());
         if (!followNote.isEmpty()) text.append("\n训练  ").append(followNote);
+        text.append("\n朗读  ").append(voiceLabel);
         if (!listeningNote.isEmpty()) text.append("\n听力  ").append(listeningNote);
         if (snapshot.question >= 0) text.append("\n题号  ").append(snapshot.question).append('/').append(snapshot.questions);
         if (snapshot.turns >= 0) text.append("\n话轮  ").append(snapshot.turns).append('/').append(snapshot.turnLimit);
@@ -389,6 +393,11 @@ final class USpeakingMonitor {
     }
 
     private void startTraining(boolean onlyFollow, boolean autoContinue) {
+        if(training==null && TrainingEdition.otherConnected(service)) {
+            followNote="两个版本均已连接，请在无障碍设置中只保留一个版本。";
+            updateLabels();
+            return;
+        }
         if (training != null) {
             training.finish("已停止。若 U校园还在录音，请在当前页面检查录音状态。");
             return;
@@ -438,6 +447,11 @@ final class USpeakingMonitor {
             listening.finish("已停止听力训练。");
             return;
         }
+        if(TrainingEdition.otherConnected(service)) {
+            listeningNote="两个版本均已连接，请在无障碍设置中只保留一个版本。";
+            updateLabels();
+            return;
+        }
         Log.i("CPB-L", "toggleListening: start requested, training=" + (training != null));
         if (training != null) {
             listeningNote = "请先停止口语训练。";
@@ -467,6 +481,8 @@ final class USpeakingMonitor {
         listeningNote = status;
         updateLabels();
     }
+
+    boolean continuingRound() { return currentRound>1; }
 
     boolean hasNextListeningRound() {
         return !stopped && listening != null && moreRounds();

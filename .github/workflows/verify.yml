@@ -20,4 +20,12 @@ jobs:
         with:
           python-version: '3.x'
       - name: Run offline verification
-        run: python verify.py
+        run: |
+          python verify.py
+          python verify_guard.py
+          python verify_offline.py
+          python verify_q4.py
+          python verify_transitions.py
+          python verify_listening.py
+          python verify_mic.py
+          python verify_wav.py

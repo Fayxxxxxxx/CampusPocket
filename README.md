@@ -1,8 +1,10 @@
 # CampusPocket（校园随练）
 
-**[下载 6.1.0 测试版 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.1.0-test/CampusPocket-6.1.0-no-key.apk)** · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md) · [稳定版 6.0.0](https://github.com/Fayxxxxxxx/CampusPocket/releases/tag/v6.0.0)
+**[下载 6.1.1 测试版 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.1.1-test/CampusPocket-6.1.1-no-key.apk)** · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md) · [稳定版 6.0.0](https://github.com/Fayxxxxxxx/CampusPocket/releases/tag/v6.0.0)
 
-6.1.0 支持在 ARM 手机上识别英文听力。使用 DeepSeek 时，配置文本模型，将「转写接口」下的地址、密钥和模型 ID 三栏全部留空，保存后点「离线识别自检」。安装包不含 API 密钥。题目、选项和识别出的文字仍会发给文本模型，可能产生费用。
+6.1.1 修复了连续训练重复计算旧报告的问题。完成一轮后会等首页刷新，确认做过新题才记录下一份报告。浮窗会显示当前版本和朗读音色。
+
+分享版支持在 ARM 手机上识别英文听力。使用 DeepSeek 时，配置文本模型，将「转写接口」下的地址、密钥和模型 ID 三栏全部留空，保存后点「离线识别自检」。安装包不含 API 密钥。题目、选项和识别出的文字仍会发给文本模型，可能产生费用。
 
 听力训练需要 Android 10 或以上。首次建议在 U听力首页展开浮窗，点「仅续答本轮」。训练会自动提交。音频播完后若仍在采集，可点「结束采集并转写」。要退出才点「停止听力训练」。同一时间只开启一个版本的无障碍服务。
 
@@ -10,7 +12,7 @@
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84?logo=android&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
-![Version](https://img.shields.io/badge/version-6.1.0--test-blue)
+![Version](https://img.shields.io/badge/version-6.1.1--test-blue)
 ![GitHub](https://img.shields.io/badge/GitHub-Fayxxxxxxx%2FCampusPocket-181717?logo=github)
 ![verify](https://github.com/Fayxxxxxxx/CampusPocket/actions/workflows/verify.yml/badge.svg)
 
@@ -152,7 +154,7 @@ gradle assembleDebug
   PERSONAL_VOICE_API_KEY=你的硅基流动Key
   ```
   或使用 `gradle assembleDebug -PDEEPSEEK_API_KEY=... -PPERSONAL_VOICE_API_KEY=...`。
-- debug 构建包名为 dev.campuspocket.app.practice.share.r504，版本为 6.1.0-test（601）。
+- debug 构建包名为 dev.campuspocket.app.practice.share.r504，版本为 6.1.1-test（602）。
 
 ### 离线测试
 

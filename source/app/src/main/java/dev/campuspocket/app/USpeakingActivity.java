@@ -22,7 +22,7 @@ public final class USpeakingActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            String value = CampusService.connected() ? CampusService.observedPage() : "请在系统设置启用 U听说监测服务";
+            String value = TrainingEdition.status(USpeakingActivity.this);
             if (!value.contentEquals(status.getText())) status.setText(value);
             ui.postDelayed(this, 750);
         }
@@ -65,7 +65,7 @@ public final class USpeakingActivity extends Activity {
         LinearLayout titles = Ui.column(this);
         titles.addView(Ui.text(this, "校园随练", 30, Ui.INK, true));
         Ui.gap(titles, 6);
-        titles.addView(Ui.text(this, "U听说 · 逐句练习 6.1.0 测试版", 13, Ui.SUB, false));
+        titles.addView(Ui.text(this, "U听说 · 逐句练习 6.1.1 测试版", 13, Ui.SUB, false));
         topRow.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         topRow.addView(new Ui.Cat(this),
                 new LinearLayout.LayoutParams(Ui.dp(this, 86), Ui.dp(this, 86)));
@@ -78,13 +78,15 @@ public final class USpeakingActivity extends Activity {
         Ui.gap(body, 18);
         body.addView(Ui.button(this, "听力复盘", false, () -> {
             String material = store.prefs.getString("review_material", "");
-            if (material.isEmpty()) material = store.prefs.getString("while_resume_transcript", "")
-                    + "\n\n" + store.prefs.getString("while_resume_fingerprint", "");
+            boolean matched=ReviewScope.matches(store.prefs.getString("review_report",""),material,
+                    store.prefs.getBoolean("review_linked",true));
+            String answers=matched ? store.prefs.getString("review_answers","暂无") : "本轮未取得匹配的原文与作答记录。";
+            if(!matched) material="";
             new android.app.AlertDialog.Builder(this).setTitle("听力复盘")
                     .setMessage(store.prefs.getString("review_stop", "") + "\n最近五轮（新到旧）\n"
                     + store.prefs.getString("review_history", store.prefs.getString("review_report", "暂无"))
                     + "\n最新纠错记录\n" + store.prefs.getString("review_recovery", "") + "\nPost 讲解\n" + store.prefs.getString("review_errors", "")
-                    + "\n本轮答题记录\n" + store.prefs.getString("review_answers", "暂无")
+                    + "\n本轮答题记录\n" + answers
                     + "\n\n" + material).setPositiveButton("关闭", null).show();
         }));
         Ui.gap(body, 14);

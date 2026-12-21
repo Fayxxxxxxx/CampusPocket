@@ -58,7 +58,31 @@ public final class NaturalPlaybackRegression {
         SystemClock.clock += 1300;
         probe.invoke(audio);
         check(events.completed == 2 && events.errors == 2, "A confirmed premature stop must enter recovery");
-        System.out.println("PASS: delayed progress, duplicate or missing completion callback, confirmed early stop, decoder error");
+        audio.stop();
+        Events probeEvents=new Events();
+        TrainingAudio sample=new TrainingAudio(new Context(), new Handler(), 1f, new Store.Voice(), probeEvents);
+        sample.prepare("spring break",false);
+        TextToSpeech first=TextToSpeech.instance;
+        first.initialize();
+        Runnable stale=first.completion();
+        first.finishWith(0);
+        TextToSpeech retry=TextToSpeech.instance;
+        check(first!=retry && probeEvents.errors==0 && probeEvents.duration==0,"静音不能触发录音");
+        retry.initialize();
+        stale.run();
+        check(retry.synthesis.size()==1 && retry.synthesis.get(0).equals("spring break."),"短词重试或过期回调错误");
+        retry.finishOne();
+        check(probeEvents.duration>0 && probeEvents.errors==0,"重试成功未恢复");
+        sample.stop();
+        probeEvents.duration=0;
+        sample.prepare("gallon",false);
+        TextToSpeech.instance.initialize();
+        TextToSpeech.instance.finishWith(-1);
+        TextToSpeech last=TextToSpeech.instance;
+        last.initialize();
+        last.finishWith(0);
+        check(probeEvents.errors==1 && probeEvents.duration==0 && last==TextToSpeech.instance,"无声重试必须有上限");
+        System.out.println("PASS: 静音、空文件、旧回调、单次重试和播放恢复");
     }
 
     private static final class Events implements TrainingAudio.Listener {

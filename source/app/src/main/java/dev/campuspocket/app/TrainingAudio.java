@@ -35,6 +35,7 @@ final class TrainingAudio {
     private File file;
     private TextToSpeech tts;
     private Boolean englishReady;
+    private boolean retriedSilent, pendingInteractive;
     private int ttsSession;
     private MediaPlayer player;
     private int generation;
@@ -97,7 +98,8 @@ final class TrainingAudio {
             tts = new TextToSpeech(context, result -> ui.post(() -> {
                 if (session != ttsSession || tts == null) return;
                 try {
-                    englishReady = result == TextToSpeech.SUCCESS && tts.setLanguage(Locale.US) >= 0;
+                    englishReady = result == TextToSpeech.SUCCESS
+                            && ((retriedSilent && tts.setLanguage(Locale.UK) >= 0) || tts.setLanguage(Locale.US) >= 0);
                 } catch (RuntimeException unavailable) {
                     englishReady = false;
                 }
@@ -109,6 +111,12 @@ final class TrainingAudio {
     }
 
     void prepare(String text, boolean interactive) {
+        prepare(text,interactive,false);
+    }
+
+    private void prepare(String text,boolean interactive,boolean retry) {
+        retriedSilent=retry;
+        pendingInteractive=interactive;
         if (player != null && preparedDuration > 0 && !playing && text.equals(preparedText)) {
             try {
                 int ticket = generation;
@@ -158,7 +166,9 @@ final class TrainingAudio {
             fail("请在 Android 文字转语音设置中安装英语语音。");
             return;
         }
-        tts.setSpeechRate(speed);
+        tts.setSpeechRate(retriedSilent ? 1f : speed);
+        // 一些引擎对孤立短词返回静音。仅补句末标点，不额外朗读提示语。
+        if(retriedSilent && text.matches("(?s).*[a-zA-Z0-9]$")) text+=".";
         String utterance = "training-" + ticket;
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
@@ -181,11 +191,20 @@ final class TrainingAudio {
 
     private void verifyAudio(File output, int ticket) {
         try {
-            boolean silent = TrainingWave.silent16Bit(output);
+            boolean silent = output.length() <= 44 || TrainingWave.silent16Bit(output);
             ui.post(() -> {
                 if (ticket != generation) {
                     output.delete();
-                } else if (silent) fail(voiceDescription() + "生成的音频是静音。");
+                } else if (silent && !usingPersonalVoice() && !retriedSilent) {
+                    String phrase=preparedText;
+                    boolean interactive=pendingInteractive;
+                    // 建立新会话，旧回调不再能触发本次录音。只在本机重试一次。
+                    stop();
+                    listener.playbackRecovery("系统朗读无声，正在重新生成英语语音…");
+                    prepare(phrase,interactive,true);
+                } else if (silent && !usingPersonalVoice()) {
+                    fail("系统英语连续两次无声，未启动录音。请在「API 与语音」试听系统英语，或配置「我的音色」。");
+                } else if (silent) fail("个人音色返回静音，未启动录音，请检查语音服务。");
                 else preparePlayer(ticket);
             });
         } catch (IOException error) {
