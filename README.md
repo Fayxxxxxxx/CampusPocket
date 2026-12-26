@@ -2,6 +2,8 @@
 
 **[下载 6.1.1 测试版 APK](https://github.com/Fayxxxxxxx/CampusPocket/releases/download/v6.1.1-test/CampusPocket-6.1.1-no-key.apk)** · [听力使用说明书](docs/听力使用说明书.md) · [更新记录](CHANGELOG.md) · [稳定版 6.0.0](https://github.com/Fayxxxxxxx/CampusPocket/releases/tag/v6.0.0)
 
+大家一定要记得打开无障碍
+现已支持听力 口语部分
 6.1.1 修复了连续训练重复计算旧报告的问题。完成一轮后会等首页刷新，确认做过新题才记录下一份报告。浮窗会显示当前版本和朗读音色。
 
 分享版支持在 ARM 手机上识别英文听力。使用 DeepSeek 时，配置文本模型，将「转写接口」下的地址、密钥和模型 ID 三栏全部留空，保存后点「离线识别自检」。安装包不含 API 密钥。题目、选项和识别出的文字仍会发给文本模型，可能产生费用。
