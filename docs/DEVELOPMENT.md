@@ -44,6 +44,7 @@ python verify.py audio      # 仅 audio
 - **core**：`TrainingPage`、`TrainingScore`、`Step2*` 解析/遍历、`TrainingSafety`、`TrainingWave`、`TrainingRestartPolicy` 等纯逻辑检查。
 - **flow**：`Step2FlowCheck`（30 场景）、`Step2EdgeCheck`（19 场景，含持久三次封顶、pending 恢复）、`DialogueFlowCheck`（对话 10 轮、语音只有气泡时的文本显示处理、评价/报告）、`RepeatHintsCheck`（Step3 英文提示词复述链路）等。
 - **audio**：`NaturalPlaybackRegression`（播放进度、重复/缺失完成回调、提前停止、解码错误）。
+- **听力专项**：`verify.py` 末尾依次运行 `verify_mic/q4/transitions/listening/wav/offline/guard/journal.py`，覆盖麦克风就绪、题目数、阶段切换、转写切分与音频头、报告轮次门控、复盘日志序列化与导出。
 
 关键测试文件：
 
@@ -77,6 +78,16 @@ source/app/src/main/java/dev/campuspocket/app/
 ```
 
 训练阶段：`ROUTE → NAVIGATING / OPENING_CARD / SCROLLING → GENERATING_REPLY → PREPARING_AUDIO → AUDIO_READY → WAIT_RECORD → SPEAKING → WAIT_STOP → WAIT_RESULT`。每阶段由 `USpeakingTraining.tick()` 驱动；`USpeakingEngine` 负责把无障碍节点快照解析成页面状态。
+
+## 听力模块
+
+- `ListeningTraining.java`：U听力状态机（`tick()` 驱动），依次处理首页/导学、Pre（选词、释义、跟读、视听单词跟读）、While（长对话/短文选择、视听视频要题/选择/填空/订正、配音）、Post（错题讲解、口头填空、整句跟读）、定位精听与训练报告。
+- `ListeningPage.java`：只读解析当前屏幕文字（`HOME/GUIDE/PRE/WHILE/POST/SPOT/REPORT/OTHER`），识别不到 15 秒即暂停。
+- `ListeningRoundGate.java` / `ListeningPlaybackEnd.java` / `ListeningMicGate.java` / `ListeningQuestionCheck.java`：轮次与旧报告拦截、播放结束判定、麦克风就绪判定、题目完整性检查。
+- `PlaybackCapture.java`：Android 10+ `AudioPlaybackCapture` 系统内录，课程音频 16 kHz 单声道（最长 600 秒/24 MB），需要一次性系统授权并在同一会话内复用。
+- `OfflineEnglish.java`：sherpa-onnx Zipformer 英文本机转写，模型来自 `source/app/src/main/assets/zip-en`，三栏转写配置全空时启用；否则走 `ModelClient.transcribe()` 云端转写。
+- `ListeningJournal.java`：本机结构化复盘日志（`listening_journal_v1`，最近 30 轮，Base64URL 行格式，无 Android 依赖），在 `ListeningTraining.saveReport()/finish()` 写入；`ListeningReviewActivity` 展示、复制、导出 TXT，旧版 `review_*` 缓存仍兼容显示。
+- 日志 tag：流程 `CPB-L`、内录 `CPB-Audio`、本机识别 `CPB-ASR`。
 
 自动续跑：`USpeakingMonitor.trainingFinished()` 根据 `run.verifiedProgress()` 和 `run.restartForbidden()` 决定是否自动重启，使用 `TrainingRestartPolicy`（连续 4 次无进展熔断，退避 4/8/16 秒）。
 

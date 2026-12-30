@@ -76,19 +76,8 @@ public final class USpeakingActivity extends Activity {
         Ui.gap(body, 14);
         body.addView(Ui.button(this, "API 与语音", true, () -> startActivity(new Intent(this, TrainingSettingsActivity.class))));
         Ui.gap(body, 18);
-        body.addView(Ui.button(this, "听力复盘", false, () -> {
-            String material = store.prefs.getString("review_material", "");
-            boolean matched=ReviewScope.matches(store.prefs.getString("review_report",""),material,
-                    store.prefs.getBoolean("review_linked",true));
-            String answers=matched ? store.prefs.getString("review_answers","暂无") : "本轮未取得匹配的原文与作答记录。";
-            if(!matched) material="";
-            new android.app.AlertDialog.Builder(this).setTitle("听力复盘")
-                    .setMessage(store.prefs.getString("review_stop", "") + "\n最近五轮（新到旧）\n"
-                    + store.prefs.getString("review_history", store.prefs.getString("review_report", "暂无"))
-                    + "\n最新纠错记录\n" + store.prefs.getString("review_recovery", "") + "\nPost 讲解\n" + store.prefs.getString("review_errors", "")
-                    + "\n本轮答题记录\n" + answers
-                    + "\n\n" + material).setPositiveButton("关闭", null).show();
-        }));
+        body.addView(Ui.button(this, "听力复盘", false,
+                () -> startActivity(new Intent(this, ListeningReviewActivity.class))));
         Ui.gap(body, 14);
         LinearLayout monitor = Ui.card(this);
         monitor.addView(Ui.sectionTitle(this, "wave", "实时监测"));

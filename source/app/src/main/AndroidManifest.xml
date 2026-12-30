@@ -18,6 +18,7 @@
         android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name="dev.campuspocket.app.TrainingSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name="dev.campuspocket.app.VoiceActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name="dev.campuspocket.app.ListeningReviewActivity" android:exported="false"/>
         <activity android:name="dev.campuspocket.app.USpeakingActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
