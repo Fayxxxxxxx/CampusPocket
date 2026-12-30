@@ -255,6 +255,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
         Log.i("CPB-L", "ListeningTraining finish: " + reason);
         if (!returnedHome) store.prefs.edit().putString("review_stop", reason).apply();
         else store.prefs.edit().remove("review_stop").apply();
+        if (!returnedHome && !journalSaved && enteredTask) recordJournalStop(reason);
         ui.removeCallbacks(cycle);
         if (awaitingCaptureActivity) {
             awaitingCaptureActivity = false;
@@ -3573,6 +3574,7 @@ final class ListeningTraining implements TrainingAudio.Listener {
     private long reportSeenAt, generatingSince, completedTapAt, lastViewReport;
     private int reportOpens;
     private int completedTaps;
+    private boolean journalSaved;
     boolean returnedHome;
     boolean reportComplete;
     String qualityNote = "";
@@ -3609,8 +3611,32 @@ final class ListeningTraining implements TrainingAudio.Listener {
         String[] rows = old.split("\n");
         for (int i=0; i<rows.length && i<4; i++) if (!rows[i].isEmpty()) history.append('\n').append(rows[i]);
         store.prefs.edit().putString("review_history", history.toString()).putString("review_report", result).apply();
+        recordJournal(result);
         if (reportComplete) store.prefs.edit().remove("while_resume_fingerprint").remove("active_video_keys").remove("active_watch_points").apply();
         Log.i("CPB-L", "报告分项 " + result + " " + qualityNote);
+    }
+
+    private void recordJournal(String result) {
+        String material = store.prefs.getString("review_material", "");
+        boolean linked = store.prefs.getBoolean("review_linked", false);
+        if (!ReviewScope.matches(result, material, linked)) material = "";
+        String answers = material.isEmpty() ? "" : store.prefs.getString("review_answers", "");
+        String errors = store.prefs.getString("review_errors", "");
+        ListeningJournal.Entry entry = new ListeningJournal.Entry(System.currentTimeMillis(), result,
+                qualityNote, material, answers, errors, "");
+        store.prefs.edit().putString(ListeningJournal.KEY,
+                ListeningJournal.append(store.prefs.getString(ListeningJournal.KEY, ""), entry)).apply();
+        journalSaved = true;
+    }
+
+    private void recordJournalStop(String reason) {
+        String material = reviewLinked ? store.prefs.getString("review_material", "") : "";
+        String answers = material.isEmpty() ? "" : store.prefs.getString("review_answers", "");
+        String errors = postReviewStarted ? store.prefs.getString("review_errors", "") : "";
+        ListeningJournal.Entry entry = new ListeningJournal.Entry(System.currentTimeMillis(), "",
+                "", material, answers, errors, reason == null ? "" : reason);
+        store.prefs.edit().putString(ListeningJournal.KEY,
+                ListeningJournal.append(store.prefs.getString(ListeningJournal.KEY, ""), entry)).apply();
     }
     private static String reportSummary(CampusService.Capture cap) {
         StringBuilder summary = new StringBuilder();

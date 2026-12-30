@@ -99,7 +99,7 @@ Step3 英文提示词复述题已离线测试通过，完整真机轮次仍建�
 
 ## 已知限制
 
-- **目前只自动化 U校园「口语」训练部分；听力部分还在开发中，暂未支持。**
+- **听力训练**需要 Android 10 及以上与 ARM 设备；本机英文转写目前只支持英文，页面结构不符时会安全暂停，不自动猜答案。
 - 只在 Android 16 的一台小米真机上做过深度验证；不同系统/分辨率/U校园 版本可能页面结构不同，无法识别的页面会安全暂停而不是乱点。
 - **Step 3 英文提示词复述题**：需要本轮先用本版本跑过 Step 2 收集原句。若从 Step 2 已完成的旧话题中途进入，或重装后直接从 Step 3 开始，会提示找不到原句并停止自动续跑（故意如此，避免编造句子）。详见教程第 8 节。
 - 本版本**不会自动点 Step 3 的喇叭图标**：程序根据 Step 2 原句和提示词确定要复述的句子，喇叭仅供真人核对。
@@ -133,6 +133,9 @@ Step3 英文提示词复述题已离线测试通过，完整真机轮次仍建�
 | `TrainingPage.java` | 页面分类与解析（题目、选项、对话、报告等） |
 | `TrainingModel.java` / `VoiceClient.java` | 文本模型提示与校验、在线语音合成 |
 | `TrainingAudio.java` / `TrainingHold.java` | 语音播放、长按录音 |
+| `ListeningTraining.java` / `ListeningPage.java` | U听力流程状态机、页面识别 |
+| `PlaybackCapture.java` / `OfflineEnglish.java` | 系统音频内录、本机英文转写 |
+| `ListeningJournal.java` / `ListeningReviewActivity.java` | 听力复盘的结构化本机记录、查看与导出 |
 
 ---
 
@@ -167,7 +170,7 @@ python verify.py
 # 全部通过时最后输出 PASS
 ```
 
-回归分为 `core`（页面解析/评分/安全/音频时长等）、`flow`（Step2 30 场景、Step3、对话 10 轮、提示词复述等）、`audio` 三组。
+回归分为 `core`（页面解析/评分/安全/音频时长等）、`flow`（Step2 30 场景、Step3、对话 10 轮、提示词复述等）、`audio`（音频与播放回归）以及听力专项检查（`verify_*.py`，含复盘日志 `verify_journal.py`）。
 
 更多见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
